@@ -1,4 +1,5 @@
-/* A stand-in for UnityPlayer.dll to test texlimit.c (see texlimittest.c):
+/* A stand-in for UnityPlayer.dll to test texlimit.c (see texlimittest.c), and
+ * to make rebornmf.dll install its media engine hooks (livetest.c, FAKE_UNITY=1):
  * the script function tables (names and functions, 37 entries, the texture
  * limit at 20), the getter and setter as Unity 2021.3 compiles them, and a main
  * loop that calls PeekMessageA like Unity's.

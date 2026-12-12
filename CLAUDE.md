@@ -38,11 +38,19 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   SHA-256, and `tested_runtime`, the game builds the patch was tested with.
 - `src/rebornmf/`: `rebornmf.c` (scheme handlers, TV backend switch, http via the helper),
   `d3dbridge.c` (shared-texture bridge, with its own keyed mutex where DXVK-macOS has none; media
-  engine hooks and seeking), `wasd.c` (WASD fixes), `texlimit.c` (Unity's texture limit from
-  `REBORN_TEXTURE_LIMIT`). `tests/` holds small Windows programs that exercise the DLL under Wine:
-  `bridgetest.c` shares video frames the way AVPro does (run it with DXVK-macOS's `d3d11.dll` in a
-  test prefix to test the Mac path on Linux), `texlimittest.c` runs `texlimit.c` against
-  `fakeunity.c`, a stand-in `UnityPlayer.dll`.
+  engine hooks: seeking, and restarting a live stream when AVPro asks), `wasd.c` (WASD fixes),
+  `texlimit.c` (Unity's texture limit from `REBORN_TEXTURE_LIMIT`), `livestream.c` (plays a live
+  stream's growing recording and marks Wine's media source as live). `tests/` holds small Windows
+  programs that exercise the DLL under Wine: `bridgetest.c` shares video frames the way AVPro does
+  (run it with DXVK-macOS's `d3d11.dll` in a test prefix to test the Mac path on Linux),
+  `texlimittest.c` runs `texlimit.c` against `fakeunity.c`, a stand-in `UnityPlayer.dll`,
+  `livetest.c` plays a URL through Wine's media engine as AVPro does and times its shutdown (run a
+  test helper with `REBORN_TV_HELPER_PORT` and `REBORN_TV_CACHE` set, and the same
+  `REBORN_TV_HELPER_PORT` for the DLL; `FAKE_UNITY=1`, with `fakeunity.c` built next to it, puts the
+  DLL's media engine hooks in, and `AVPRO_RELOAD=1` then restarts a live stream as AVPro does). A
+  live stream to test with: ffmpeg's `hls` muxer on a `lavfi` source with `-re`, served by
+  `python3 -m http.server`. A video file served that way needs `-movflags +faststart`: that server
+  ignores byte ranges, so ffmpeg can't jump to an index at the end.
 - `src/ntdll/`: two changes to Wine's `dlls/ntdll/loader.c`, applied in this order. LGPL.
   `skip-tls-callbacks.diff` skips the TLS callbacks of the DLLs in `WINE_SKIP_TLS_CALLBACKS`.
   `aligned-dll-cache.diff` maps DLLs of 8 MB or more whose sections aren't page-aligned in the file
@@ -55,7 +63,7 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
 - `src/ncrypt/`: Wine 11.23's `dlls/ncrypt/main.c`, unmodified, plus build shims. Only for entries
   on Wine 8.3. LGPL; don't change `main.c`.
 - `tv/reborn_tv_helper.py`: localhost helper that downloads a TV URL with ffmpeg and remuxes it
-  to MP4.
+  to MP4, or records a live stream while the DLL plays it.
 - `macos/m3dr-patcher-macos`: the Mac patcher. It uses the same patch, Gcenx's Wine 11.23 for macOS
   and DXVK-macOS, and writes its own prefix, launcher and apps instead of a Lutris entry.
   It asks in Mac windows (`osascript`; `gui_dialog`, `gui_bg` for windows that stay open while it
@@ -163,6 +171,7 @@ use a `PATH` without `ffmpeg` in it.
 | The WASD code patterns at the top of `wasd.c` (`MOVE_ANCHOR*`, `MOVE_LEN`, `move_code[]`, `slot_calls[]`, `FLAG_FN`, `STOP_HEAD`, `STOP_AFTER`) | `WASD_*` and `wasd_sites` in `tools/m3dr_tool.py` |
 | The videoApi byte pattern in `rebornmf.c` (`find_sites`) | `TV_SITE` in `tools/m3dr_tool.py` |
 | A log message in the DLL | the parser in `log_summary` in `tools/m3dr_tool.py` |
+| The helper's replies (`/prepare` with `&live=1` answering `LIVE <id> <path>`, `/hold` sending `end`) | `prepare()` in `rebornmf.c` and the hold thread in `livestream.c` (installs update both together; the patchers stop a running helper) |
 | The CLSIDs in `rebornmf.c` | `HTTP_CLSID` / `FILE_CLSID` in `tools/m3dr_tool.py`; a replaced CLSID goes into `OLD_HTTP_CLSIDS` so installs and uninstalls remove it |
 | Wine version | `manifest.json`: `wine` (URL and SHA-256), `ntdll` (`wine_version`, source URL and SHA-256) and `mmdevapi` (`wine_version`); check that the diffs in `src/ntdll/` and `src/mmdevapi/follow-default-device.diff` still apply; `WINE_LIBS` and `WINE_LIB_PKGS` in `m3dr-patcher` (the Linux libraries the runner's `lib/wine/x86_64-unix/*.so` link to or load: `readelf -d`, `strings`); the version in `tools/build.sh`'s comment and in the docs; `MAC_WINE_*` in `macos/m3dr-patcher-macos` (the Mac Wine must be the same version as `ntdll.wine_version`) |
 | DXVK version | `manifest.json` (URL and SHA-256), and the docs that name the version. DXVK-macOS (`MAC_DXVK_*` in `macos/m3dr-patcher-macos`) is a separate build with its own version |

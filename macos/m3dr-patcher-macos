@@ -1276,6 +1276,11 @@ apply_patches() {
     fi
     mkdir -p "$M3DR_HOME/tv"
     install_file "$PATCH/tv/reborn_tv_helper.py" "$M3DR_HOME/tv/reborn_tv_helper.py" && chmod +x "$M3DR_HOME/tv/reborn_tv_helper.py"
+    # A helper still running from before keeps answering with the old code
+    # for up to 3 idle hours; the game starts the new one when it needs it.
+    if pkill -f 'tv/reborn_tv_helper[.]py' 2>/dev/null; then
+        info "stopped the running TV download helper; the game starts the new one"
+    fi
     install_file "$PATCH/dlls/rebornmf.dll" "$sys32/rebornmf.dll" || die "couldn't copy rebornmf.dll into $sys32"
     # DXVK's DLLs as native DLLs; the launcher picks them or Wine's own with
     # WINEDLLOVERRIDES, depending on the renderer.

@@ -125,6 +125,37 @@ where the game never looked; the patcher removes both.) Nothing in the game fold
   30 seconds for it to answer. Before patch 1.2.0 it waited 10, and on a Mac the
   helper's first start took 13, so the first TV link failed *(seen on a Mac)*. Files are cached in
   `~/.cache/match3d-reborn-tv/` for a day (4 GB at most).
+- **Live streams** (`livestream.c`; *not released yet*). A live HLS stream (Twitch or YouTube
+  live, which the game's runtime passes through its own proxy on `127.0.0.1`) never finishes
+  downloading, so the
+  helper used to refuse it. Now the DLL asks with `&live=1`, and the helper records the stream
+  instead: ffmpeg copies it into a fragmented MP4 (`-movflags
+  frag_keyframe+empty_moov+default_base_moof`, one fragment per keyframe) and the helper answers
+  `LIVE <id> <path>` once the first fragment is in, usually within 2 seconds. The DLL plays the
+  file while it grows. Wine's media source wants a seekable stream whose length is fixed when it
+  opens, so the DLL's byte stream claims 1 TB, and a read past what's recorded waits for the
+  recording. The media source takes its duration from the first fragment (2 seconds), so the DLL
+  replaces that one source object's method table: it reports no duration, "live" and "can't
+  seek", and the media engine then reports an infinite duration, as Windows does for a live
+  stream. (Wrapping the source in another object doesn't work: the media session finds a stream's
+  source by identity.) A hold connection (`GET /hold?id=`) keeps the recording going. When the TV
+  closes, the DLL closes it without waiting, and the helper stops ffmpeg and deletes the file.
+  The helper sends `end` when the stream itself ends; with no new data for 20 seconds the DLL
+  also treats the stream as ended. A recording nobody holds stops after 30 seconds, any after 6
+  hours. Each TV records from the live edge, about 6 seconds behind.
+  Twitch stitches ads in with their own init segment (`#EXT-X-DISCONTINUITY` and a new
+  `#EXT-X-MAP`). ffmpeg's MP4 demuxer keeps the first one ("Found duplicated MOOV Atom"), so an
+  ad's picture decodes grey or garbled, and its sound may play at the wrong speed, until the
+  stream comes back. Playback itself goes on.
+  Right after a live TV starts, AVPro pauses it and calls the media engine's `Load` to restart it
+  at the live edge, then waits for it to start by itself (autoplay), and doesn't press play again.
+  Wine 11.23's `Load` does nothing (`E_NOTIMPL`), and its media engine never acts on autoplay, so
+  the TV stayed on its first frame. The DLL hooks `Load` (`d3dbridge.c`): for a live stream it
+  opens the link again, which makes a new recording from the live edge, and presses play itself
+  when autoplay is on or play was pressed within the last second. It restarts a TV at most 3
+  times a minute. The picture stops for about 3 seconds while it restarts *(seen in game)*.
+  It also reports what's recorded so far as the seekable range; Wine reports 0 to the duration,
+  which is infinite for a live stream. Videos that aren't live are left alone.
 - **Picture** (`d3dbridge.c`). The DLL first tests, on a test device, whether a shared texture can
   be opened on a second device. If it can't (Wine 11.23 with DXVK 2.6.2), it bridges every shared
   texture; otherwise only those DXVK can't create (Wine 8.3), which is none where sharing works, as
@@ -145,7 +176,8 @@ where the game never looked; the patcher removes both.) Nothing in the game fold
   whose video has finished shows the first frame instead of the last.
 
 Limits: a TV starts once its whole video is downloaded (usually a few seconds, up to a minute for
-a long video), and live streams don't play.
+a long video), and live streams don't play. *(Not released yet: live streams play, stop for about
+3 seconds right after they start, can't be seeked, and show Twitch ads grey or garbled.)*
 
 ## 5. WASD doesn't move you (in rooms you host)
 

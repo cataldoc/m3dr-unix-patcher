@@ -615,6 +615,10 @@ struct engine_info
     BOOL seeking;   /* a seek is on its way; report its target as the position */
     double target;
     LONG seek_gen;
+    BSTR url;            /* the TV stream's URL, to reload a live stream (hook_Load) */
+    DWORD reload_since;
+    int reloads;
+    DWORD play_at;       /* when Play was last called */
 };
 static struct engine_info engines[64];
 static int engine_next_id = 1;
@@ -658,6 +662,7 @@ static HRESULT (STDMETHODCALLTYPE *orig_SetMuted)(IMFMediaEngine *, BOOL);
 static HRESULT (STDMETHODCALLTYPE *orig_SetVolume)(IMFMediaEngine *, double);
 static HRESULT (STDMETHODCALLTYPE *orig_SetPlaybackRate)(IMFMediaEngine *, double);
 static HRESULT (STDMETHODCALLTYPE *orig_SetSource)(IMFMediaEngine *, BSTR);
+static HRESULT (STDMETHODCALLTYPE *orig_Load)(IMFMediaEngine *);
 static HRESULT (STDMETHODCALLTYPE *orig_Shutdown)(IMFMediaEngine *);
 static HRESULT (STDMETHODCALLTYPE *orig_SessionStart)(IMFMediaSession *, const GUID *, const PROPVARIANT *);
 
@@ -739,6 +744,8 @@ static HRESULT STDMETHODCALLTYPE hook_TransferVideoFrame(IMFMediaEngine *engine,
 
 static HRESULT STDMETHODCALLTYPE hook_Play(IMFMediaEngine *engine)
 {
+    struct engine_info *e = engine_get(engine);
+    e->play_at = GetTickCount();
     CALL_LOG(engine, "Play");
     return orig_Play(engine);
 }
@@ -1000,13 +1007,25 @@ static BOOL STDMETHODCALLTYPE hook_IsSeeking(IMFMediaEngine *engine)
 static HRESULT STDMETHODCALLTYPE hook_GetSeekable(IMFMediaEngine *engine, IMFMediaTimeRange **out)
 {
     HRESULT hr = orig_GetSeekable(engine, out);
-    double duration;
+    double duration = IMFMediaEngine_GetDuration(engine), now;
 
-    if (hr != E_NOTIMPL || !out || !engine_factory || !seek_supported) return hr;
-    if (FAILED(hr = IMFMediaEngineClassFactory_CreateTimeRange(engine_factory, out))) return hr;
-    duration = IMFMediaEngine_GetDuration(engine);
-    if (duration > 0 && isfinite(duration)) IMFMediaTimeRange_AddRange(*out, 0.0, duration);
-    return S_OK;
+    if (hr == E_NOTIMPL && out && engine_factory && seek_supported)  /* Wine 8.3 */
+    {
+        if (FAILED(hr = IMFMediaEngineClassFactory_CreateTimeRange(engine_factory, out))) return hr;
+        if (duration > 0 && isfinite(duration)) IMFMediaTimeRange_AddRange(*out, 0.0, duration);
+        return S_OK;
+    }
+    /* A live stream (livestream.c): Wine 11 reports 0 to infinity (it reads
+       the source's "can pause" flag as "seekable"). What's recorded so far,
+       up to the current position, is what's really there: the player is at
+       the live edge. (AVPro restarts a live stream anyway; see hook_Load.) */
+    if (SUCCEEDED(hr) && out && *out && isinf(duration) && duration > 0)
+    {
+        now = orig_GetCurrentTime(engine);
+        IMFMediaTimeRange_Clear(*out);
+        IMFMediaTimeRange_AddRange(*out, 0.0, now > 0 && isfinite(now) ? now : 0.0);
+    }
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE hook_SetMuted(IMFMediaEngine *engine, BOOL muted)
@@ -1032,18 +1051,72 @@ static HRESULT STDMETHODCALLTYPE hook_SetPlaybackRate(IMFMediaEngine *engine, do
 static HRESULT STDMETHODCALLTYPE hook_SetSource(IMFMediaEngine *engine, BSTR url)
 {
     struct engine_info *e = engine_get(engine);
+    BSTR copy = url ? SysAllocString(url) : NULL, old;
+
     log_msg("player %d: SetSource (%s)", e->id, url && !wcsncmp(url, L"http", 4) ? "TV stream" : "file");
+    EnterCriticalSection(&table_cs);
+    old = e->url;
+    e->url = copy;
+    e->reloads = 0;
+    LeaveCriticalSection(&table_cs);
+    SysFreeString(old);
     return orig_SetSource(engine, url);
+}
+
+/* Wine's Load does nothing (E_NOTIMPL). AVPro calls it on a live stream right
+   after the game's Play, with a Pause in between, to start at the live edge;
+   on Windows that reloads the stream, which then starts by itself (autoplay;
+   Wine keeps the setting but never acts on it). Setting the same URL again
+   reloads: the helper starts a new recording from the live edge and Wine drops
+   the old one once the new one is loaded. Play while that loads starts it when
+   it's ready, if autoplay is on or Play came just before. At most 3 reloads a
+   minute, so a player that keeps asking can't loop. */
+static HRESULT STDMETHODCALLTYPE hook_Load(IMFMediaEngine *engine)
+{
+    HRESULT hr = orig_Load(engine);
+    double duration = IMFMediaEngine_GetDuration(engine);
+    struct engine_info *e;
+    DWORD now = GetTickCount();
+    BSTR url = NULL;
+    BOOL autoplay, play;
+
+    if (hr != E_NOTIMPL || !isinf(duration) || duration < 0) return hr;
+    e = engine_get(engine);
+    autoplay = IMFMediaEngine_GetAutoPlay(engine);
+    play = autoplay || now - e->play_at < 1000;
+    EnterCriticalSection(&table_cs);
+    if (now - e->reload_since > 60000) { e->reload_since = now; e->reloads = 0; }
+    if (e->url && e->reloads < 3)
+    {
+        e->reloads++;
+        url = SysAllocString(e->url);
+    }
+    LeaveCriticalSection(&table_cs);
+    if (!url)
+    {
+        CALL_LOG(engine, "Load: not reloading the live stream again within a minute");
+        return hr;
+    }
+    CALL_LOG(engine, "Load: reloading the live stream (autoplay %d, %s)", autoplay,
+             play ? "playing when it's loaded" : "staying paused");
+    hr = orig_SetSource(engine, url);
+    SysFreeString(url);
+    if (SUCCEEDED(hr) && play) orig_Play(engine);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE hook_Shutdown(IMFMediaEngine *engine)
 {
     struct engine_info *e = engine_get(engine);
+    BSTR url;
     log_state(engine, e, "shutdown");
     EnterCriticalSection(&table_cs);
     e->pending = e->seeking = FALSE;
     e->seek_gen++;
+    url = e->url;
+    e->url = NULL;
     LeaveCriticalSection(&table_cs);
+    SysFreeString(url);
     return orig_Shutdown(engine);
 }
 
@@ -1106,6 +1179,8 @@ static void install_engine_hooks(void)
     orig_SetPlaybackRate = patch_slot(engine, offsetof(IMFMediaEngineVtbl, SetPlaybackRate), hook_SetPlaybackRate);
     orig_SetSource = patch_slot(engine, offsetof(IMFMediaEngineVtbl, SetSource), hook_SetSource);
     orig_Shutdown = patch_slot(engine, offsetof(IMFMediaEngineVtbl, Shutdown), hook_Shutdown);
+    orig_Load = patch_slot(engine, offsetof(IMFMediaEngineVtbl, Load), hook_Load);
+    orig_GetSeekable = patch_slot(engine, offsetof(IMFMediaEngineVtbl, GetSeekable), hook_GetSeekable);
     if (seek_supported)
     {
         IMFMediaEngineEx *ex;
@@ -1113,7 +1188,6 @@ static void install_engine_hooks(void)
         orig_SessionStart = patch_slot(impl->session, offsetof(IMFMediaSessionVtbl, Start), hook_SessionStart);
         orig_SetCurrentTime = patch_slot(engine, offsetof(IMFMediaEngineVtbl, SetCurrentTime), hook_SetCurrentTime);
         orig_IsSeeking = patch_slot(engine, offsetof(IMFMediaEngineVtbl, IsSeeking), hook_IsSeeking);
-        orig_GetSeekable = patch_slot(engine, offsetof(IMFMediaEngineVtbl, GetSeekable), hook_GetSeekable);
         /* Only if IMFMediaEngineEx shares the vtable, so the Ex slot exists. */
         if (SUCCEEDED(IMFMediaEngine_QueryInterface(engine, &IID_IMFMediaEngineEx, (void **)&ex)))
         {

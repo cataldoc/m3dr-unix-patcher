@@ -35,7 +35,7 @@
 #include <wctype.h>
 #include "rebornmf.h"
 
-#define HELPER_PORT 47851
+#define HELPER_PORT 47851  /* REBORN_TV_HELPER_PORT overrides it, as for the helper (tests) */
 /* How long to wait for the helper to prepare a video: longer than its own
    30-minute limit per download (JOB_TIMEOUT_S in tv/reborn_tv_helper.py). */
 #define HELPER_WAIT_MS (35 * 60 * 1000)
@@ -99,6 +99,17 @@ static void redact(const WCHAR *url, char *out, size_t size)
 
 /* ---------- helper communication ---------- */
 
+static int helper_port(void)
+{
+    char value[16];
+    int port;
+
+    if (GetEnvironmentVariableA("REBORN_TV_HELPER_PORT", value, sizeof(value)) && (port = atoi(value)) > 0 &&
+        port < 65536)
+        return port;
+    return HELPER_PORT;
+}
+
 static void start_helper(void)
 {
     static LONG last_start;  /* tick count of the last attempt, 0 = never */
@@ -151,25 +162,29 @@ static WCHAR *encode_query(const WCHAR *url)
         if (isalnum(*p) || strchr("-._~", *p)) *o++ = *p;
         else { *o++ = '%'; *o++ = hex[*p >> 4]; *o++ = hex[*p & 15]; }
     }
-    *o = 0;
+    /* This DLL can play a live stream while the helper records it. */
+    wcscpy(o, L"&live=1");
     free(utf8);
     return out;
 }
 
-/* Asks the helper to prepare the URL; on success returns the local file path. */
-static HRESULT prepare(const WCHAR *url, WCHAR *path, DWORD path_len)
+/* Asks the helper to prepare the URL; on success returns the local file path.
+   For a live stream the helper answers "LIVE <id> <path>": then LIVE_ID gets
+   the id (otherwise it's empty). */
+static HRESULT prepare(const WCHAR *url, WCHAR *path, DWORD path_len, char *live_id, size_t live_id_len)
 {
     WCHAR *query = encode_query(url);
     HINTERNET session = NULL, conn = NULL, req = NULL;
     DWORD status = 0, size = sizeof(status), got, total = 0, wait_ms = HELPER_WAIT_MS;
-    char body[4096];
+    char body[4096], *file = body;
     HRESULT hr = MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
     int attempt;
 
     session = WinHttpOpen(L"rebornmf", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME,
                           WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) goto done;
-    conn = WinHttpConnect(session, L"127.0.0.1", HELPER_PORT, 0);
+    *live_id = 0;
+    conn = WinHttpConnect(session, L"127.0.0.1", helper_port(), 0);
     if (!conn) goto done;
 
     for (attempt = 0; attempt < 120; attempt++)  /* up to ~30 s for the helper to start */
@@ -198,7 +213,15 @@ static HRESULT prepare(const WCHAR *url, WCHAR *path, DWORD path_len)
         total += got;
     body[total] = 0;
     if (status != 200) { log_msg("helper: %lu %s", status, body); goto done; }
-    if (!MultiByteToWideChar(CP_UTF8, 0, body, -1, path, path_len)) goto done;
+    if (!strncmp(body, "LIVE ", 5))
+    {
+        char *id = body + 5, *end = strchr(id, ' ');
+        if (!end || (size_t)(end - id) >= live_id_len) { log_msg("helper: bad live reply"); goto done; }
+        memcpy(live_id, id, end - id);
+        live_id[end - id] = 0;
+        file = end + 1;
+    }
+    if (!MultiByteToWideChar(CP_UTF8, 0, file, -1, path, path_len)) goto done;
     hr = S_OK;
 
 done:
@@ -255,16 +278,18 @@ static ULONG WINAPI op_Release(IUnknown *iface)
 
 static const IUnknownVtbl op_vtbl = { op_QueryInterface, op_AddRef, op_Release };
 
-static HRESULT open_file(struct op *op, const WCHAR *path)
+static HRESULT open_file(struct op *op, const WCHAR *path, const char *live_id)
 {
     IMFSourceResolver *resolver;
     IMFAttributes *attrs;
     IMFByteStream *stream;
     HRESULT hr;
 
-    if (FAILED(hr = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE,
-                                 path, &stream)))
-        return hr;
+    /* A live recording is still growing (livestream.c); the resolver picks
+       the MP4 handler by the path's extension. */
+    if (*live_id) hr = RebornLiveStreamCreate(path, live_id, helper_port(), &stream);
+    else hr = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, path, &stream);
+    if (FAILED(hr)) return hr;
     if (SUCCEEDED(IMFByteStream_QueryInterface(stream, &IID_IMFAttributes, (void **)&attrs)))
     {
         IMFAttributes_SetString(attrs, &MF_BYTESTREAM_CONTENT_TYPE, L"video/mp4");
@@ -283,6 +308,15 @@ static HRESULT open_file(struct op *op, const WCHAR *path)
                 op->props, &op->type, &op->object);
         IMFSourceResolver_Release(resolver);
     }
+    if (SUCCEEDED(hr) && *live_id && op->type == MF_OBJECT_MEDIASOURCE)
+    {
+        IMFMediaSource *source;
+        if (SUCCEEDED(IUnknown_QueryInterface(op->object, &IID_IMFMediaSource, (void **)&source)))
+        {
+            if (!RebornLiveSourceMark(source, stream)) log_msg("live %s: unknown media source, its length stays", live_id);
+            IMFMediaSource_Release(source);
+        }
+    }
     IMFByteStream_Release(stream);
     return hr;
 }
@@ -291,16 +325,17 @@ static DWORD WINAPI op_thread(void *arg)
 {
     struct op *op = arg;
     WCHAR path[MAX_PATH * 2];
-    char shown[512];
+    char shown[512], live_id[40];
     DWORD start = GetTickCount();
     HRESULT hr;
 
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     redact(op->url, shown, sizeof(shown));
     log_msg("open %s", shown);
-    hr = prepare(op->url, path, ARRAYSIZE(path));
-    if (SUCCEEDED(hr)) hr = open_file(op, path);
-    log_msg("%s %s (hr %08lx, %lu ms)", SUCCEEDED(hr) ? "ready" : "failed", shown, hr, GetTickCount() - start);
+    hr = prepare(op->url, path, ARRAYSIZE(path), live_id, sizeof(live_id));
+    if (SUCCEEDED(hr)) hr = open_file(op, path, live_id);
+    log_msg("%s %s (hr %08lx, %lu ms%s)", SUCCEEDED(hr) ? "ready" : "failed", shown, hr, GetTickCount() - start,
+            *live_id ? ", live stream" : "");
 
     IMFAsyncResult_SetStatus(op->result, hr);
     MFInvokeCallback(op->result);

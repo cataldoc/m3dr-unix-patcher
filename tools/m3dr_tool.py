@@ -723,8 +723,11 @@ def log_summary(args):
         print(f"OK   textures {limits[-1]} (REBORN_TEXTURE_LIMIT)")
     elif has("from the next frame on"):
         print("INFO texture limit (REBORN_TEXTURE_LIMIT) ready, not applied yet")
-    opened = len(re.findall(r"rebornmf: open http", text))
-    ready = len(re.findall(r"rebornmf: ready http", text))
+    # The player reloads a live stream right after it starts (hook_Load in
+    # d3dbridge.c), which opens the link a second time; count each TV once.
+    reloads = len(re.findall(r"rebornmf: player \d+: Load: reloading the live stream", text))
+    opened = max(len(re.findall(r"rebornmf: open http", text)) - reloads, 0)
+    ready = max(len(re.findall(r"rebornmf: ready http", text)) - reloads, 0)
     failed = len(re.findall(r"rebornmf: failed http", text))
     if opened:
         print(f"INFO TV links opened: {opened}, ready to play: {ready}, failed: {failed}")
@@ -745,9 +748,28 @@ def log_summary(args):
         # while the helper was still downloading a long video.
         print(f"WARN {timeouts} TV link(s) failed because the patch stopped waiting for the download helper; "
               "the current patch waits until the video is ready (run: m3dr-patcher update)")
+    elif re.search(r"rebornmf: helper: \d+ live streams are not supported", text):
+        # A helper from before live-stream support (still running, or an old install)
+        # answering the current DLL.
+        print("WARN a TV link was a live stream (Twitch or YouTube live), which the patch running then couldn't play; "
+              "if this shows again after your next game, close the game and run: m3dr-patcher update")
     elif re.search(r"rebornmf: helper: \d+", text):
-        print("WARN the TV download helper refused a link (live streams aren't supported); "
-              "see ~/.cache/match3d-reborn-tv/helper.log")
+        print("WARN the TV download helper couldn't get a link; see ~/.cache/match3d-reborn-tv/helper.log")
+    # Live streams (Twitch, YouTube live): the helper records them and the DLL
+    # plays the recording while it grows (livestream.c). A reload (see above)
+    # opens a second recording, so reloads don't count as streams.
+    live = len(re.findall(r"rebornmf: live \w+: playing the recording while it grows", text)) - reloads
+    if live > 0:
+        print(f"INFO live streams (Twitch, YouTube live) played: {live}")
+    if re.search(r"rebornmf: player \d+: Load: not reloading the live stream again", text):
+        print("WARN the video player kept restarting a live stream (more than 3 times in a minute); "
+              "if a live TV froze, open the link again")
+    if has("helper: bad live reply"):
+        print("FAIL the TV download helper and the patch don't match; run: m3dr-patcher update")
+    if re.search(r"rebornmf: live \w+: could not (reach the helper|start the hold thread)", text):
+        print("WARN a live stream lost its connection to the TV download helper and stopped after a short while")
+    if re.search(r"rebornmf: live \w+: unknown media source", text):
+        print("WARN a live stream was opened by an unknown Wine media source; it may stop after a few seconds")
 
 
 def vercmp(args):

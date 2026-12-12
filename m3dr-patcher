@@ -957,6 +957,10 @@ want = b"WINEPREFIX=" + os.path.realpath(sys.argv[1]).encode()
 for pid in filter(str.isdigit, os.listdir("/proc")):
     try:
         env = open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
+        # The TV download helper inherits the game's WINEPREFIX but is a
+        # Linux program that stays up to 3 idle hours after the game.
+        if b"reborn_tv_helper.py" in open(f"/proc/{pid}/cmdline", "rb").read():
+            continue
     except OSError:
         continue
     for var in env:
@@ -1009,6 +1013,11 @@ apply_patches() {  # apply_patches WINE_BIN PREFIX [legacy]
     mkdir -p "$M3DR_HOME/tv"
     install_file "$PATCH/tv/reborn_tv_helper.py" "$M3DR_HOME/tv/reborn_tv_helper.py"
     chmod +x "$M3DR_HOME/tv/reborn_tv_helper.py"
+    # A helper still running from before keeps answering with the old code
+    # for up to 3 idle hours; the game starts the new one when it needs it.
+    if pkill -f 'tv/reborn_tv_helper[.]py' 2>/dev/null; then
+        info "stopped the running TV download helper; the game starts the new one"
+    fi
     install_file "$PATCH/dlls/rebornmf.dll" "$sys32/rebornmf.dll" || die "couldn't copy rebornmf.dll into $sys32"
     if [ -n "$legacy" ]; then
         install_file "$PATCH/dlls/ncrypt.dll" "$sys32/ncrypt.dll" || die "couldn't copy ncrypt.dll into $sys32"

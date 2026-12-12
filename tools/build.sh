@@ -108,9 +108,9 @@ build_wine_dlls
 # rebornmf.dll: TV video (backend switch, http/HLS, picture bridge, seeking)
 # the WASD fixes and the texture limit.
 "$CC" -O2 -Wall -shared -s $REPRO -o "$OUT/dlls/rebornmf.dll" \
-    src/rebornmf/rebornmf.c src/rebornmf/d3dbridge.c src/rebornmf/wasd.c src/rebornmf/texlimit.c \
-    src/rebornmf/rebornmf.def \
-    -lmfplat -lmfuuid -lole32 -lwinhttp -luuid -ldxguid
+    src/rebornmf/rebornmf.c src/rebornmf/livestream.c src/rebornmf/d3dbridge.c src/rebornmf/wasd.c \
+    src/rebornmf/texlimit.c src/rebornmf/rebornmf.def \
+    -lmfplat -lmfuuid -lole32 -loleaut32 -lwinhttp -lws2_32 -luuid -ldxguid
 
 cp tv/reborn_tv_helper.py "$OUT/tv/"
 cp tools/m3dr_tool.py "$OUT/tools/"

@@ -136,7 +136,7 @@ how many TV links played.
    | Problem | What to do |
    | --- | --- |
    | The game freezes before its window appears | Run `./m3dr-patcher update`. Lutris probably isn't using the patch's Wine (`wine-11.23-amd64-m3dr`) for the game any more. |
-   | TVs show the link but stay black | Wait a little: a TV starts once its video is downloaded, from a few seconds up to a minute for a long one. Live streams don't work. If no TV ever plays, the patcher's check lists what's missing. |
+   | TVs show the link but stay black | Wait a little: a TV starts once its video is downloaded, from a few seconds up to a minute for a long one. Live streams (Twitch, YouTube live) don't work in the current version; the next one plays them *(not released yet)*. If no TV ever plays, the patcher's check lists what's missing. |
    | The launcher closes with error 0xe0434352 | In Lutris, open the game's Wine options and remove the DLL override for `mscoree`. |
    | The launcher shows a crypto or update error | Run `./m3dr-patcher update`. |
    | "Match3D Reborn is running" during an update | Close the game and its launcher first. |
@@ -299,7 +299,9 @@ part to include your latest session.
 - **The launcher closes with error 0xe0434352**: the DLL `mscoree` is disabled in the entry's
   Wine options (DLL overrides). The launcher needs it; remove that override.
 - **TVs show the link but stay black**: `ffmpeg` or the GStreamer plugins are missing (`check`
-  lists them), or the video is a live stream, which isn't supported.
+  lists them), or the video is a live stream (Twitch, YouTube live), which only the next patch
+  version plays *(not released yet)*. With that version, a live TV stops for about 3 seconds right
+  after it starts, and a Twitch ad shows a grey or garbled picture until the stream comes back.
 - **"Match3D Reborn is running"** during `update` or `uninstall`: replacing the DLLs while the
   game runs could crash it, so the patcher waits.
 
