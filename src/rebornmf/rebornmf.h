@@ -10,7 +10,7 @@ void RebornTextureLimitInstall(void);
 BOOL readable(const BYTE *start, SIZE_T size);
 struct IMFByteStream;
 struct IMFMediaSource;
-HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, struct IMFByteStream **out);
+HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, BOOL video, struct IMFByteStream **out);
 BOOL RebornLiveSourceMark(struct IMFMediaSource *source, struct IMFByteStream *stream);
 
 #endif

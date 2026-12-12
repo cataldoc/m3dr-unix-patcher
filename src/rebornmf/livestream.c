@@ -1,9 +1,13 @@
 /*
- * livestream.c - plays a live stream (Twitch) while the TV helper records it.
+ * livestream.c - plays a live stream (Twitch, YouTube live) while the TV
+ * helper records it, or a long video while the helper downloads it.
  *
  * The helper records a live HLS stream into a growing fragmented MP4 file
- * (ffmpeg, no re-encoding) and answers "LIVE <id> <path>". This byte stream
- * lets Wine's media source read that file while it grows:
+ * (ffmpeg, no re-encoding) and answers "LIVE <id> <path>". A video that isn't
+ * live it downloads the same way from the start, as fast as it can, and
+ * answers "GROW <id> <seconds> <path>": the game gives up on a TV after 45
+ * seconds, and a long video takes longer than that to download whole. This
+ * byte stream lets Wine's media source read that file while it grows:
  *
  * - Wine's media source wants a seekable stream whose length is known when it
  *   opens, so the stream claims 1 TB. A read beyond what's recorded waits
@@ -16,7 +20,10 @@
  *   Closing doesn't wait for the helper: the hold thread ends on its own
  *   once the helper has stopped and closes the connection.
  *
- * The media engine sees a stream without a known duration.
+ * A live stream's media source is marked live (RebornLiveSourceMark), so the
+ * media engine sees a stream without a known duration. A video's file says how
+ * long the video is (the helper writes that into its header), so it seeks like
+ * any video; a seek past what's downloaded waits for the download.
  */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -44,6 +51,7 @@ struct live
     HANDLE hold_thread;
     SOCKET sock;
     volatile LONG ended;    /* the recording won't grow any more */
+    const char *kind;       /* "live", or "video" for a download, for the log */
     volatile LONG closed;
     char id[40];
     QWORD most;             /* furthest byte read, for the log */
@@ -72,10 +80,10 @@ static DWORD WINAPI hold_thread(void *arg)
     {
         buf[got] = 0;
         if (strstr(buf, "end") && !InterlockedExchange(&s->ended, 1))
-            log_msg("live %s: the stream ended", s->id);
+            log_msg("%s %s: %s", s->kind, s->id, strcmp(s->kind, "live") ? "downloaded" : "the stream ended");
     }
     if (!s->closed && !InterlockedExchange(&s->ended, 1))
-        log_msg("live %s: the helper stopped recording", s->id);
+        log_msg("%s %s: the helper stopped recording", s->kind, s->id);
     put_user(s);
     return 0;
 }
@@ -123,7 +131,7 @@ static HRESULT read_at(struct live *s, BYTE *buf, ULONG len, QWORD pos, ULONG *r
         if (!GetFileSizeEx(s->file, &size)) return HRESULT_FROM_WIN32(GetLastError());
         if (size.QuadPart != last) { last = size.QuadPart; changed = GetTickCount(); }
         else if (!s->ended && GetTickCount() - changed > STALL_MS && !InterlockedExchange(&s->ended, 1))
-            log_msg("live %s: no new data for %u s, treating the stream as ended", s->id, STALL_MS / 1000);
+            log_msg("%s %s: no new data for %u s, treating it as ended", s->kind, s->id, STALL_MS / 1000);
         if ((QWORD)size.QuadPart >= pos + len || s->ended || s->closed) break;
         WaitForSingleObject(s->stop, 50);
     }
@@ -166,7 +174,7 @@ static ULONG WINAPI live_Release(IMFByteStream *iface)
     {
         stop_holding(s);
         if (s->hold_thread) CloseHandle(s->hold_thread);
-        log_msg("live %s: closed after %.1f MB", s->id, s->most / 1e6);
+        log_msg("%s %s: closed after %.1f MB", s->kind, s->id, s->most / 1e6);
         CloseHandle(s->file);
         put_user(s);
     }
@@ -421,7 +429,7 @@ BOOL RebornLiveSourceMark(IMFMediaSource *source, IMFByteStream *stream)
 }
 
 /* Opens the helper's recording PATH of live stream ID (helper on PORT). */
-HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, IMFByteStream **out)
+HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, BOOL video, IMFByteStream **out)
 {
     struct live *s;
 
@@ -432,6 +440,7 @@ HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, IMFB
     s->users = 1;
     s->sock = INVALID_SOCKET;
     lstrcpynA(s->id, id, sizeof(s->id));
+    s->kind = video ? "video" : "live";
     InitializeCriticalSection(&s->cs);
     s->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     s->file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
@@ -447,17 +456,17 @@ HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, IMFB
     /* Without the hold connection the helper stops the recording soon, so a
        failure here ends the stream early instead of failing the TV. */
     if ((s->sock = hold_connect(id, port)) == INVALID_SOCKET)
-        log_msg("live %s: could not reach the helper (error %d)", id, WSAGetLastError());
+        log_msg("%s %s: could not reach the helper (error %d)", s->kind, id, WSAGetLastError());
     else
     {
         s->users++;
         if (!(s->hold_thread = CreateThread(NULL, 0, hold_thread, s, 0, NULL)))
         {
             s->users--;
-            log_msg("live %s: could not start the hold thread (error %lu)", id, GetLastError());
+            log_msg("%s %s: could not start the hold thread (error %lu)", s->kind, id, GetLastError());
         }
     }
-    log_msg("live %s: playing the recording while it grows", id);
+    log_msg("%s %s: playing the %s while it grows", s->kind, id, video ? "download" : "recording");
     *out = &s->IMFByteStream_iface;
     return S_OK;
 }

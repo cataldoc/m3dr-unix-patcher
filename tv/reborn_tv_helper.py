@@ -12,15 +12,22 @@ login-screen video.
   GET /prepare?url=URL   -> 200 + Windows path when the file is ready,
                             or 502 + reason (e.g. live streams).
   GET /prepare?url=URL&live=1
-                         -> the same, but for a live stream (Twitch) the
-                            helper records it into a growing file and
-                            answers 200 "LIVE <id> <Windows path>" once the
-                            first seconds are in. rebornmf.dll plays that
+                         -> the same, but for a live stream (Twitch, YouTube
+                            live) the helper records it into a growing file
+                            and answers 200 "LIVE <id> <Windows path>" once
+                            the first seconds are in. rebornmf.dll plays that
                             file while it grows.
-  GET /hold?id=ID        -> keeps live recording ID going while the
-                            connection is open; sends "end" when the stream
-                            itself ended. Closing it stops the recording and
-                            deletes the file.
+  GET /prepare?url=URL&live=1&grow=1
+                         -> the same, and an HLS video that isn't live is
+                            downloaded into a growing file too, answering
+                            200 "GROW <id> <seconds> <Windows path>" once the
+                            first seconds are in. The game gives up on a TV
+                            after 45 seconds, and a long video takes longer
+                            than that to download.
+  GET /hold?id=ID        -> keeps recording ID going while the connection is
+                            open; sends "end" when the stream ended or the
+                            download finished. Closing it stops the recording
+                            and deletes the file.
 
 Files live in ~/.cache/match3d-reborn-tv/ and are deleted after a day, or
 sooner when the cache passes 4 GB. The helper exits after 3 idle hours.
@@ -48,8 +55,8 @@ MAX_AGE_S = 24 * 3600
 MAX_CACHE_BYTES = 4 * 1024**3
 IDLE_EXIT_S = 3 * 3600
 JOB_TIMEOUT_S = 30 * 60
-LIVE_MAX_S = 6 * 3600       # a live recording stops after this long
-LIVE_FIRST_S = 60           # wait this long for a live stream's first seconds
+LIVE_MAX_S = 6 * 3600       # a recording stops after this long
+LIVE_FIRST_S = 60           # wait this long for a recording's first seconds
 LIVE_UNCLAIMED_S = 30       # a recording nobody plays for this long is stopped
 FFMPEG = os.environ.get("REBORN_TV_FFMPEG", "ffmpeg")
 
@@ -57,8 +64,8 @@ os.makedirs(CACHE, exist_ok=True)
 LOG = open(os.path.join(CACHE, "helper.log"), "a", buffering=1)
 jobs = {}            # url -> Job
 jobs_lock = threading.Lock()
-live_jobs = {}       # id -> LiveJob
-live_lock = threading.Lock()
+recordings = {}      # id -> Recording
+rec_lock = threading.Lock()
 last_activity = time.time()
 
 
@@ -91,8 +98,9 @@ def fetch_text(url):
         return r.read(2_000_000).decode("utf-8", "replace")
 
 
-def is_live_hls(url):
-    """True if an HLS playlist (or its first variant) has no #EXT-X-ENDLIST."""
+def hls_info(url):
+    """(live, seconds) for an HLS playlist, or its first variant: live if it
+    has no #EXT-X-ENDLIST, and the length of the segments it lists."""
     text = fetch_text(url)
     if "#EXT-X-STREAM-INF" in text:
         lines = [l.strip() for l in text.splitlines()]
@@ -102,7 +110,12 @@ def is_live_hls(url):
                 if nxt:
                     text = fetch_text(urllib.parse.urljoin(url, nxt))
                 break
-    return "#EXTINF" in text and "#EXT-X-ENDLIST" not in text
+    seconds = sum(float(x) for x in re.findall(r"#EXTINF:\s*([0-9.]+)", text))
+    return "#EXTINF" in text and "#EXT-X-ENDLIST" not in text, seconds
+
+
+def is_live_hls(url):
+    return hls_info(url)[0]
 
 
 def looks_like_hls(url):
@@ -113,14 +126,14 @@ def looks_like_hls(url):
 def cleanup():
     now = time.time()
     files = []
-    with live_lock:
-        recording = {os.path.basename(j.path) for j in live_jobs.values()}
+    with rec_lock:
+        recording = {os.path.basename(j.path) for j in recordings.values()}
     for name in os.listdir(CACHE):
         if not name.endswith(".mp4"):
             continue
         p = os.path.join(CACHE, name)
         if name.startswith("live-"):
-            # Live recordings are deleted when they stop; these are left over
+            # Recordings are deleted when they stop; these are left over
             # from a helper that didn't get to it.
             if name not in recording:
                 try:
@@ -167,12 +180,52 @@ def has_first_fragment(path):
     return False
 
 
-class LiveJob:
-    """Records a live HLS stream into a growing fragmented MP4 file."""
+def set_mp4_duration(path, seconds):
+    """Writes SECONDS into a fragmented MP4's header (mvhd, tkhd and mdhd).
+    ffmpeg leaves them 0 while it writes the file, and writes its index (mfra)
+    only at the end, so without this the player would take the video to be as
+    long as its first fragment. ffmpeg doesn't touch the header again, and only
+    the duration fields are written, so this is safe while it goes on."""
+    with open(path, "r+b") as f:
+        head = f.read(65536)
+        fields = []  # (offset, version, timescale or None for the movie's)
 
-    def __init__(self, url):
+        def walk(offset, end):
+            while offset + 8 <= end:
+                size, kind = struct.unpack(">I4s", head[offset:offset + 8])
+                if size < 8 or offset + size > len(head):
+                    return
+                version = head[offset + 8]
+                if kind in (b"mvhd", b"mdhd"):
+                    at = offset + (20 if version == 0 else 28)
+                    scale = struct.unpack(">I", head[at:at + 4])[0]
+                    fields.append((at + 4, version, scale, kind))
+                elif kind == b"tkhd":
+                    fields.append((offset + (28 if version == 0 else 36), version, None, kind))
+                if kind in (b"moov", b"trak", b"mdia"):
+                    walk(offset + 8, offset + size)
+                offset += size
+
+        walk(0, len(head))
+        movie_scale = next((scale for _, _, scale, kind in fields if kind == b"mvhd"), None)
+        if not movie_scale:
+            raise RuntimeError("no movie header in the download")
+        for at, version, scale, kind in fields:
+            value = int(seconds * (scale or movie_scale))
+            f.seek(at)
+            f.write(struct.pack(">I", min(value, 0xFFFFFFFF)) if version == 0 else struct.pack(">Q", value))
+
+
+class Recording:
+    """Records an HLS stream into a growing fragmented MP4 file: a live one
+    (SECONDS None) at the live edge, or a whole video (SECONDS long) from the
+    start, as fast as it downloads."""
+
+    def __init__(self, url, seconds=None):
         self.id = secrets.token_hex(8)
         self.url = url
+        self.seconds = seconds
+        self.kind = "live" if seconds is None else "video"
         self.path = os.path.join(CACHE, "live-%s.mp4" % self.id)
         self.holders = 0
         self.unheld_since = time.time()
@@ -187,11 +240,14 @@ class LiveJob:
                # A fragment per keyframe, written as it completes, so the
                # file can be played while it grows.
                "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", self.path]
-        with live_lock:
-            live_jobs[self.id] = self
+        with rec_lock:
+            recordings[self.id] = self
         self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                      stderr=self.errors)
-        log("live %s: recording %s" % (self.id, redact(url)))
+        if seconds is None:
+            log("live %s: recording %s" % (self.id, redact(url)))
+        else:
+            log("video %s: downloading %s (%d:%02d)" % (self.id, redact(url), seconds // 60, seconds % 60))
         threading.Thread(target=self.watch, daemon=True).start()
 
     def error_text(self):
@@ -205,7 +261,13 @@ class LiveJob:
         deadline = time.time() + LIVE_FIRST_S
         while time.time() < deadline:
             if has_first_fragment(self.path):
-                log("live %s: first seconds in after %.1fs" % (self.id, time.time() - self.started))
+                if self.seconds is not None:
+                    try:
+                        set_mp4_duration(self.path, self.seconds)
+                    except (OSError, RuntimeError, struct.error) as e:
+                        self.stop("bad file")
+                        raise RuntimeError("couldn't set the video's length: %s" % e)
+                log("%s %s: first seconds in after %.1fs" % (self.kind, self.id, time.time() - self.started))
                 self.unheld_since = time.time()
                 self.ready = True
                 return
@@ -214,7 +276,8 @@ class LiveJob:
                 raise RuntimeError("ffmpeg failed: " + self.error_text())
             time.sleep(0.2)
         self.stop("no data")
-        raise RuntimeError("no video from the live stream after %d s" % LIVE_FIRST_S)
+        raise RuntimeError("no video from the %s after %d s" % ("live stream" if self.seconds is None else "download",
+                                                               LIVE_FIRST_S))
 
     def watch(self):
         """Stops a recording that nobody plays (the game closed, or never came)."""
@@ -224,11 +287,11 @@ class LiveJob:
                 self.stop("nobody watching")
 
     def stop(self, why):
-        with live_lock:
+        with rec_lock:
             if self.stopped:
                 return
             self.stopped = True
-            live_jobs.pop(self.id, None)
+            recordings.pop(self.id, None)
         if self.proc.poll() is None:
             # The file gets deleted, so ffmpeg needn't finish it (and a stalled
             # stream can keep it from reacting to a polite stop for seconds).
@@ -240,7 +303,8 @@ class LiveJob:
         except FileNotFoundError:
             pass
         self.errors.close()
-        log("live %s: stopped (%s) after %.0f s, %.1f MB" % (self.id, why, time.time() - self.started, size / 1e6))
+        log("%s %s: stopped (%s) after %.0f s, %.1f MB" % (self.kind, self.id, why, time.time() - self.started,
+                                                          size / 1e6))
 
     def hold(self, conn, send):
         """Keeps the recording while CONN stays open; SEND writes to it."""
@@ -250,7 +314,13 @@ class LiveJob:
             while True:
                 if not ended and self.proc.poll() is not None:
                     ended = True
-                    log("live %s: the stream ended (%s)" % (self.id, self.error_text() or "ffmpeg done"))
+                    if self.seconds is not None and self.proc.returncode == 0:
+                        log("video %s: downloaded, %.1f MB in %.0f s" % (
+                            self.id, os.path.getsize(self.path) / 1e6, time.time() - self.started))
+                    else:
+                        log("%s %s: the %s ended (%s)" % (
+                            self.kind, self.id, "stream" if self.seconds is None else "download",
+                            self.error_text() or "ffmpeg done"))
                     send(b"end\n")
                 readable, _, _ = select.select([conn], [], [], 1.0)
                 if readable and not conn.recv(64):
@@ -333,8 +403,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, "ok")
         query = urllib.parse.parse_qs(parts.query)
         if parts.path == "/hold":
-            with live_lock:
-                live = live_jobs.get(query.get("id", [""])[0])
+            with rec_lock:
+                live = recordings.get(query.get("id", [""])[0])
             if not live:
                 return self.reply(404, "no such recording")
             self.send_response(200)
@@ -354,6 +424,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = query.get("url", [""])[0]
         if not re.match(r"https?://", url):
             return self.reply(400, "bad url")
+        if query.get("grow") == ["1"] and looks_like_hls(url):
+            return self.record(url, query.get("live") == ["1"])
         with jobs_lock:
             job = jobs.get(url)
             if job is None or (job.done.is_set() and job.error):
@@ -365,7 +437,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if job.live and query.get("live") == ["1"]:
             # Each TV gets its own recording, starting at the live edge.
             try:
-                live = LiveJob(url)
+                live = Recording(url)
                 live.wait_ready()
             except Exception as e:
                 log("failed %s: %s" % (redact(url), e))
@@ -375,6 +447,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if job.live:
             log("failed %s: %s" % (redact(url), job.error))
         return self.reply(502, job.error or "timed out")
+
+    def record(self, url, live_ok):
+        """Plays an HLS link while it downloads: each TV gets its own
+        recording, a live stream from the live edge, a video from the start."""
+        global last_activity
+        try:
+            live, seconds = hls_info(url)
+            if live and not live_ok:
+                raise LiveStream("live streams are not supported")
+            rec = Recording(url, None if live else seconds)
+            rec.wait_ready()
+        except Exception as e:  # report every failure to the caller
+            log("failed %s: %s" % (redact(url), e))
+            return self.reply(502, str(e) or e.__class__.__name__)
+        last_activity = time.time()
+        path = "Z:" + rec.path.replace("/", "\\")
+        if live:
+            return self.reply(200, "LIVE %s %s" % (rec.id, path))
+        return self.reply(200, "GROW %s %.3f %s" % (rec.id, seconds, path))
 
     def log_message(self, fmt, *args):
         pass
@@ -402,7 +493,7 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     while True:
         time.sleep(60)
-        busy = any(not j.done.is_set() for j in list(jobs.values())) or live_jobs
+        busy = any(not j.done.is_set() for j in list(jobs.values())) or recordings
         if not busy and time.time() - last_activity > IDLE_EXIT_S:
             log("idle, exiting")
             return 0

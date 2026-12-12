@@ -136,7 +136,7 @@ how many TV links played.
    | Problem | What to do |
    | --- | --- |
    | The game freezes before its window appears | Run `./m3dr-patcher update`. Lutris probably isn't using the patch's Wine (`wine-11.23-amd64-m3dr`) for the game any more. |
-   | TVs show the link but stay black | Wait a little: a TV starts once its video is downloaded, from a few seconds up to a minute for a long one. Live streams (Twitch, YouTube live) don't work in the current version; the next one plays them *(not released yet)*. If no TV ever plays, the patcher's check lists what's missing. |
+   | TVs show the link but stay black, or say "video unavailable" | Wait a little: a TV starts once its video is downloaded, from a few seconds up to a minute for a long one. A video that takes longer than 45 seconds to download shows "video unavailable", and live streams (Twitch, YouTube live) don't work in the current version. The next one plays both, and starts a video within a few seconds while it downloads *(not released yet)*. If no TV ever plays, the patcher's check lists what's missing. |
    | The launcher closes with error 0xe0434352 | In Lutris, open the game's Wine options and remove the DLL override for `mscoree`. |
    | The launcher shows a crypto or update error | Run `./m3dr-patcher update`. |
    | "Match3D Reborn is running" during an update | Close the game and its launcher first. |
@@ -302,6 +302,9 @@ part to include your latest session.
   lists them), or the video is a live stream (Twitch, YouTube live), which only the next patch
   version plays *(not released yet)*. With that version, a live TV stops for about 3 seconds right
   after it starts, and a Twitch ad shows a grey or garbled picture until the stream comes back.
+- **A TV says "video unavailable"** with a long video: the game gives up on a TV after 45 seconds,
+  and the current patch first downloads the whole video. The next patch version plays a video
+  while it downloads *(not released yet)*.
 - **"Match3D Reborn is running"** during `update` or `uninstall`: replacing the DLLs while the
   game runs could crash it, so the patcher waits.
 

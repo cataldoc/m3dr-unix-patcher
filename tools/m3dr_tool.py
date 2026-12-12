@@ -761,13 +761,18 @@ def log_summary(args):
     live = len(re.findall(r"rebornmf: live \w+: playing the recording while it grows", text)) - reloads
     if live > 0:
         print(f"INFO live streams (Twitch, YouTube live) played: {live}")
+    # Videos from an HLS link play while the helper downloads them (the game
+    # gives up on a TV after 45 seconds, too soon for a long video).
+    growing = len(re.findall(r"rebornmf: video \w+: playing the download while it grows", text))
+    if growing:
+        print(f"INFO videos played while downloading: {growing}")
     if re.search(r"rebornmf: player \d+: Load: not reloading the live stream again", text):
         print("WARN the video player kept restarting a live stream (more than 3 times in a minute); "
               "if a live TV froze, open the link again")
     if has("helper: bad live reply"):
         print("FAIL the TV download helper and the patch don't match; run: m3dr-patcher update")
-    if re.search(r"rebornmf: live \w+: could not (reach the helper|start the hold thread)", text):
-        print("WARN a live stream lost its connection to the TV download helper and stopped after a short while")
+    if re.search(r"rebornmf: (live|video) \w+: could not (reach the helper|start the hold thread)", text):
+        print("WARN a TV lost its connection to the TV download helper and stopped after a short while")
     if re.search(r"rebornmf: live \w+: unknown media source", text):
         print("WARN a live stream was opened by an unknown Wine media source; it may stop after a few seconds")
 
