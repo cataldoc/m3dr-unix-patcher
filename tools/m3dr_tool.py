@@ -66,19 +66,38 @@ ALIGNED_ENV, ALIGNED_DIR = "WINE_ALIGNED_DLL_CACHE", "C:/ProgramData/m3dr-dll-ca
 # sync when the patches change. In the patterns "??" is an address that game
 # updates move; every other byte must match. (wasd.c's GA_HELPER only feeds its
 # log, so it isn't checked here.)
-WASD_MOVE_ANCHOR, WASD_MOVE_LEN = 0x188, 0x888
-WASD_MOVE_CODE = [  # (offset in the movement function, code); the one at WASD_MOVE_ANCHOR must occur once
-    (0x000, "40 55 48 8d ac 24 70 fe ff ff 48 81 ec 90 02 00 00"),
-    (0x08a, "4c 8d 3d ?? ?? ?? ?? 42 8b 4c 3f 08 ff 15"),
-    (0x159, "b9 e0 f1 63 06 e8"),
-    (WASD_MOVE_ANCHOR, "38 98 89 00 00 00 0f 84 d3 06 00 00"),
+WASD_LAYOUTS = [  # the movement function's layouts (wasd.c: move_layouts); the first that matches is used
+    {
+        "builds": "up to .313",
+        "anchor": (0x188, "38 98 89 00 00 00 0f 84 d3 06 00 00"),  # must occur once; the start is that far before it
+        "len": 0x888,
+        "code": [  # (offset in the movement function, code)
+            (0x000, "40 55 48 8d ac 24 70 fe ff ff 48 81 ec 90 02 00 00"),
+            (0x08a, "4c 8d 3d ?? ?? ?? ?? 42 8b 4c 3f 08 ff 15"),
+            (0x159, "b9 e0 f1 63 06 e8"),
+        ],
+        "slot_loads": [0x096, 0x357, 0x253, 0x2a6, 0x2d9],  # in WASD_SLOTS order
+        "host": (0x188, 6),  # (offset, length) of the code the moving host fix replaces
+    },
+    {
+        "builds": ".326",
+        "anchor": (0x1bf, "80 b8 89 00 00 00 00 0f 84 4c 06 00 00"),
+        "len": 0x8b6,
+        "code": [
+            (0x000, "40 55 48 8d ac 24 80 fe ff ff 48 81 ec 80 02 00 00"),
+            (0x08e, "4c 8d 3d ?? ?? ?? ?? 42 8b 4c 3b 08 ff 15"),
+            (0x190, "b9 e0 f1 63 06 e8"),
+        ],
+        "slot_loads": [0x09a, 0x377, 0x262, 0x2c0, 0x2fa],
+        "host": (0x1c6, 2),
+    },
 ]
-WASD_SLOT_CALLS = [  # (offset of its "call [rip+x]" in the movement function, offset from Input.GetKey's slot, name)
-    (0x096, 0x00, "Input.GetKey"),
-    (0x357, 0x18, "Camera.main"),
-    (0x253, 0x30, "EventSystem.current"),
-    (0x2a6, 0x40, "TMP_InputField.isFocused"),
-    (0x2d9, 0x48, "InputField.isFocused"),
+WASD_SLOTS = [  # (offset from Input.GetKey's pointer, name); read by "call [rip+x]" or "mov rax/r8,[rip+x]"
+    (0x00, "Input.GetKey"),
+    (0x18, "Camera.main"),
+    (0x30, "EventSystem.current"),
+    (0x40, "TMP_InputField.isFocused"),
+    (0x48, "InputField.isFocused"),
 ]
 WASD_FLAG_FN = ("48 83 ec 28 b9 e0 f1 63 06 e8 ?? ?? ?? ?? 48 8b 08 48 85 c9 74 21 f6 c1 01 75 1c "
                 "48 8b 81 b8 00 00 00 48 85 c0 74 10 80 b8 89 00 00 00 00 74 07 b0 01 48 83 c4 28 c3 "
@@ -88,8 +107,10 @@ WASD_STOP_HEAD = ("40 53 48 83 ec 40 48 8b 02 48 8b da 48 8b 08 48 85 c9 0f 84 f
                   "84 c0 0f 84 a9 00 00 00 48 8b cf e8 ?? ?? ?? ?? 84 c0 0f 84 99 00 00 00")
 WASD_STOP_AFTER = "84 c0 0f 84 8c 00 00 00"
 SCN_EXECUTE, SCN_READ, SCN_WRITE = 0x20000000, 0x40000000, 0x80000000
-# mov dword [reg+0x20], <api>; mov dword [reg+0x48], 0; mov byte [reg+0x5c], 0
-TV_SITE = re.compile(rb"\xc7([\x40-\x43\x45-\x47])\x20(.)\x00\x00\x00\xc7\1\x48\x00\x00\x00\x00\xc6\1\x5c\x00", re.S)
+# mov dword [reg+0x20], <api>; then either mov dword [reg+0x48], 0; mov byte [reg+0x5c], 0
+# or xor rNd,rNd; mov [reg+0x48],rNd; mov [reg+0x5c],rNb (rN = r8..r15; tv_apis checks the registers)
+TV_SITE = re.compile(rb"\xc7([\x40-\x43\x45-\x47])\x20(.)\x00\x00\x00"
+                     rb"(?:\xc7\1\x48\x00\x00\x00\x00\xc6\1\x5c\x00|\x45\x33(.)\x44\x89(.)\x48\x44\x88\4\x5c)", re.S)
 
 
 def out_json(obj):
@@ -495,27 +516,58 @@ def wasd_sites(pe):
         block = site & ~7
         return site - block + size <= 8 and in_section(block, 8, SCN_EXECUTE)
 
-    anchors = find(dict(WASD_MOVE_CODE)[WASD_MOVE_ANCHOR])
-    start = anchors[0] - WASD_MOVE_ANCHOR if len(anchors) == 1 else -1
-    if start < 0 or not in_section(start, WASD_MOVE_LEN, SCN_EXECUTE) or \
-            not all(matches(start + off, pat) for off, pat in WASD_MOVE_CODE):
-        return "movement code", False, False
-    slots = []
-    for call, offset, name in WASD_SLOT_CALLS:
-        op = pe.read(start + call, 6)
-        if op[:2] != b"\xff\x15":
-            return name, False, False
-        slot = start + call + 6 + struct.unpack_from("<i", op, 2)[0]
-        if (slots and slot != slots[0] + offset) or not in_section(slot, 8, SCN_READ | SCN_WRITE):
-            return name, False, False
-        slots.append(slot)
-    moving = fits(start + WASD_MOVE_ANCHOR, 6)
+    def rip_load(rva):  # wasd.c: rip_load
+        op = pe.read(rva, 7)
+        if op[:2] == b"\xff\x15":
+            return rva + 6 + struct.unpack_from("<i", op, 2)[0]
+        if op[:3] in (b"\x48\x8b\x05", b"\x4c\x8b\x05"):
+            return rva + 7 + struct.unpack_from("<i", op, 3)[0]
+        return None
+
+    def find_move_as(layout):  # wasd.c: find_move_as
+        anchor, anchor_code = layout["anchor"]
+        anchors = find(anchor_code)
+        start = anchors[0] - anchor if len(anchors) == 1 else -1
+        if start < 0 or not in_section(start, layout["len"], SCN_EXECUTE) or \
+                not all(matches(start + off, pat) for off, pat in layout["code"]):
+            return "movement code", start
+        slots = []
+        for load, (offset, name) in zip(layout["slot_loads"], WASD_SLOTS):
+            slot = rip_load(start + load)
+            if slot is None or (slots and slot != slots[0] + offset) or not in_section(slot, 8, SCN_READ | SCN_WRITE):
+                return name, start
+            slots.append(slot)
+        return "", start
+
+    bad = "movement code"
+    for layout in WASD_LAYOUTS:
+        why, start = find_move_as(layout)
+        if not why:
+            break
+        if why != "movement code":
+            bad = why
+    else:
+        return bad, False, False
+    moving = fits(start + layout["host"][0], layout["host"][1])
     flag_fn = find(WASD_FLAG_FN)
     calls = find(WASD_STOP_AFTER, flag_fn[0]) if len(flag_fn) == 1 else []
     head = len(WASD_STOP_HEAD.split())
     stopping = len(calls) == 1 and calls[0] >= head and in_section(calls[0] - head, head, SCN_EXECUTE) and \
         matches(calls[0] - head, WASD_STOP_HEAD) and fits(calls[0], 5)
     return "", moving, stopping
+
+
+def tv_apis(pe):
+    """The videoApi values of the sites rebornmf.c's match_site would find."""
+    apis = []
+    for va, data in pe.code():
+        for m in TV_SITE.finditer(data):
+            if m.group(3) is not None:  # the zeroed-register form: same register in all three
+                z, r = m.group(3)[0], m.group(1)[0]
+                if z >> 6 != 3 or z & 7 != (z >> 3) & 7 or m.group(4)[0] != 0x40 | (z & 0x38) | (r & 7):
+                    continue
+            apis.append(m.group(2)[0])
+    return apis
 
 
 def release_info(game_dir):
@@ -550,7 +602,7 @@ def runtime(args):
         result["tested"] = any(t.get("native_sha256") == result["native_sha256"] for t in tested)
     pe = PE(path)
 
-    apis = [m.group(2)[0] for va, data in pe.code() for m in TV_SITE.finditer(data)]
+    apis = tv_apis(pe)
     winrt = apis.count(2)
     if winrt == 2:
         result["checks"].append(["OK", "TV video", "the 2 places that pick the TV video backend are where expected"])

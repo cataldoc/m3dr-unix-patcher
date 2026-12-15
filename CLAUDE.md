@@ -169,8 +169,8 @@ use a `PATH` without `ffmpeg` in it.
 
 | If you change | Also change |
 | --- | --- |
-| The WASD code patterns at the top of `wasd.c` (`MOVE_ANCHOR*`, `MOVE_LEN`, `move_code[]`, `slot_calls[]`, `FLAG_FN`, `STOP_HEAD`, `STOP_AFTER`) | `WASD_*` and `wasd_sites` in `tools/m3dr_tool.py` |
-| The videoApi byte pattern in `rebornmf.c` (`find_sites`) | `TV_SITE` in `tools/m3dr_tool.py` |
+| The WASD code patterns at the top of `wasd.c` (`move_layouts[]`, `slot_info[]`, `FLAG_FN`, `STOP_HEAD`, `STOP_AFTER`) | `WASD_LAYOUTS`, `WASD_SLOTS`, the other `WASD_*` and `wasd_sites` in `tools/m3dr_tool.py` |
+| The videoApi byte pattern in `rebornmf.c` (`match_site`) | `TV_SITE` and `tv_apis` in `tools/m3dr_tool.py` |
 | A log message in the DLL | the parser in `log_summary` in `tools/m3dr_tool.py` |
 | The helper's replies (`/prepare` with `&live=1&grow=1` answering `LIVE <id> <path>` or `GROW <id> <seconds> <path>`, `/hold` sending `end`) | `prepare()` in `rebornmf.c` and the hold thread in `livestream.c` (installs update both together; the patchers stop a running helper) |
 | The CLSIDs in `rebornmf.c` | `HTTP_CLSID` / `FILE_CLSID` in `tools/m3dr_tool.py`; a replaced CLSID goes into `OLD_HTTP_CLSIDS` so installs and uninstalls remove it |
@@ -192,7 +192,9 @@ use a `PATH` without `ffmpeg` in it.
    instruction bytes and their surroundings, and confirm with a disassembler (for example
    `objdump -d` from MinGW binutils). The WASD fix finds its code by byte patterns, so it only
    breaks when that code itself changed: compare the new code (`objdump -d`) with the patterns at
-   the top of `wasd.c` and update them and `WASD_*` in `tools/m3dr_tool.py` together.
+   the top of `wasd.c` and update them and `WASD_*` in `tools/m3dr_tool.py` together. If the
+   compiler laid the function out differently, add a layout to `move_layouts[]` (and
+   `WASD_LAYOUTS`) rather than replacing one, so older builds keep working.
    `src/rebornmf/tests/wasdtest.c` runs `wasd.c` against a `Match3D.Native.dll` under Wine (build
    line at its top).
 2. Update the DLL source and `tools/m3dr_tool.py` together (table above).

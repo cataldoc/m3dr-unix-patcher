@@ -479,14 +479,23 @@ static const IMFSchemeHandler_Vtbl handler_vtbl =
  *   mov dword [reg+0x20], 2    ; videoApi = WinRT
  *   mov dword [reg+0x48], 0
  *   mov byte  [reg+0x5c], 0
+ * or, with a zeroed register (one of the two sites from build .326 on):
+ *   mov dword [reg+0x20], 2    ; c7 <reg> 20 02 00 00 00
+ *   xor rNd, rNd               ; 45 33 <z>, rN = r8..r15
+ *   mov dword [reg+0x48], rNd  ; 44 89 <m> 48
+ *   mov byte  [reg+0x5c], rNb  ; 44 88 <m> 5c
  * The patch changes the 2 (byte 3) to 0 = MediaFoundation. */
 static int match_site(const BYTE *p, BYTE api)
 {
-    BYTE r = p[1];
+    BYTE r = p[1], z = p[9], m = 0x40 | (z & 0x38) | (r & 7);
     if (p[0] != 0xc7 || r < 0x40 || r > 0x47 || r == 0x44) return 0;
-    return p[2] == 0x20 && p[3] == api && !p[4] && !p[5] && !p[6] &&
-           p[7] == 0xc7 && p[8] == r && p[9] == 0x48 && !p[10] && !p[11] && !p[12] && !p[13] &&
-           p[14] == 0xc6 && p[15] == r && p[16] == 0x5c && !p[17];
+    if (p[2] != 0x20 || p[3] != api || p[4] || p[5] || p[6]) return 0;
+    if (p[7] == 0xc7)
+        return p[8] == r && p[9] == 0x48 && !p[10] && !p[11] && !p[12] && !p[13] &&
+               p[14] == 0xc6 && p[15] == r && p[16] == 0x5c && !p[17];
+    return p[7] == 0x45 && p[8] == 0x33 && (z & 0xc0) == 0xc0 && (z & 7) == ((z >> 3) & 7) &&
+           p[10] == 0x44 && p[11] == 0x89 && p[12] == m && p[13] == 0x48 &&
+           p[14] == 0x44 && p[15] == 0x88 && p[16] == m && p[17] == 0x5c;
 }
 
 #define SITE_LEN 18
