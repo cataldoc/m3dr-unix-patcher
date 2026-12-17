@@ -24,9 +24,9 @@ int main(int argc, char **argv)
     base = b;
     BOOL found = !find_move();  /* asked first: after the install the login check is patched */
     RebornWasdInstall(mod);
-    printf("search took %lu ms; movement +%#lx, GameAssembly base pointer +%#lx, slots:", GetTickCount() - t,
-           (unsigned long)move_start, (unsigned long)ga_base_ptr);
-    for (int i = 0; i < SLOT_COUNT; i++) printf(" %s +%#lx", slot_calls[i].name, (unsigned long)slot_rva[i]);
+    printf("search took %lu ms; layout %s; movement +%#lx, GameAssembly base pointer +%#lx, slots:", GetTickCount() - t,
+           layout ? layout->builds : "none", (unsigned long)move_start, (unsigned long)ga_base_ptr);
+    for (int i = 0; i < SLOT_COUNT; i++) printf(" %s +%#lx", slot_info[i].name, (unsigned long)slot_rva[i]);
     printf("\n");
     for (int p = 0; p < HOST_PATCHES; p++)
     {

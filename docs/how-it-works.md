@@ -114,8 +114,11 @@ yet*).
   handler, but it makes the game load the DLL. Inside the game process the DLL waits for
   `Match3D.Native.dll` and changes the runtime's two "`videoApi = WinRT`" instructions to
   "`videoApi = MediaFoundation`" in memory. It patches only if it finds exactly those two
-  instructions (a byte pattern). After a runtime update that changes them, it logs a warning and
-  does nothing.
+  instructions: `videoApi = 2` and two fields next to it set to 0, three stores to one object.
+  The compiler has written those stores in three ways (zeros in the instructions; from build
+  `.326` on a zeroed register; in `.355` another base register, which takes a prefix byte), so
+  the DLL reads them as instructions rather than comparing fixed bytes, and all three forms
+  count. After a runtime update that changes them, it logs a warning and does nothing.
 - **http/HLS.** For each TV URL the `http:` handler asks `reborn_tv_helper.py` (on
   `127.0.0.1:47851`) for a local file. The helper downloads the URL once with ffmpeg and remuxes it
   into an MP4 without re-encoding (HLS, including separate audio and video playlists, and plain MP4).
@@ -232,8 +235,13 @@ The DLL finds this code by its bytes when the game starts, not at fixed addresse
 have moved it and the pointers around without changing the code (builds `.298` and `.301` each
 moved the data section). The byte patterns at the top of `wasd.c` leave out only the addresses
 that move; everything else must match, so after an update that changes the code itself the DLL
-logs "runtime build differs" and does nothing. `m3dr-patcher check` searches with the same
-patterns (`WASD_*` in `tools/m3dr_tool.py`).
+logs "runtime build differs" and does nothing. Builds `.326` and `.355` compiled the movement
+function differently (the same checks in other instructions), so `wasd.c` knows three layouts and
+uses the first that matches. In `.326` the login check is a 7-byte compare that doesn't fit into
+one 8-byte block, so the DLL turns the jump after it into one that never fires (`je` to `jo`)
+instead. In `.355` the movement function calls the same login-flag function as the stop does, and
+the same `je` to `jo` change skips the jump after that call.
+`m3dr-patcher check` searches with the same patterns (`WASD_*` in `tools/m3dr_tool.py`).
 
 ## 6. Wine holds a private copy of every big DLL
 

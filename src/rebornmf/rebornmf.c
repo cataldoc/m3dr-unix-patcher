@@ -475,21 +475,96 @@ static const IMFSchemeHandler_Vtbl handler_vtbl =
 
 /* ---------- TV backend patch (game process only) ---------- */
 
-/* PlatformOptionsWindows setup in Match3D.Native.dll:
+/* PlatformOptionsWindows setup in Match3D.Native.dll, three stores to the
+ * same object (reg = its base register):
  *   mov dword [reg+0x20], 2    ; videoApi = WinRT
  *   mov dword [reg+0x48], 0
  *   mov byte  [reg+0x5c], 0
- * The patch changes the 2 (byte 3) to 0 = MediaFoundation. */
-static int match_site(const BYTE *p, BYTE api)
+ * The compiler has written the last two in three ways so far:
+ *   c7 43 20 02 00 00 00 | c7 43 48 00 00 00 00 | c6 43 5c 00   (zeros in the instructions)
+ *   c7 47 20 02 00 00 00 | 45 33 f6 | 44 89 77 48 | 44 88 77 5c  (.326: xor r14d,r14d, then r14d/r14b)
+ *   41 c7 45 20 02 00 00 00 | 45 89 75 48 | 41 c6 45 5c 00       (.355: r13 as base, so a REX
+ *                                                               prefix; r14d was zeroed earlier)
+ * so match_site reads the instructions instead of comparing fixed bytes:
+ * each store is mov to [reg+disp8] of an immediate (c7 dword, c6 byte) or of a
+ * register (89 dword, 88 byte), with an optional REX prefix; a "xor rN,rN" may
+ * stand between the first two, and then the register stores use rN.
+ * The patch changes the 2 to 0 = MediaFoundation. */
+struct store
 {
-    BYTE r = p[1];
-    if (p[0] != 0xc7 || r < 0x40 || r > 0x47 || r == 0x44) return 0;
-    return p[2] == 0x20 && p[3] == api && !p[4] && !p[5] && !p[6] &&
-           p[7] == 0xc7 && p[8] == r && p[9] == 0x48 && !p[10] && !p[11] && !p[12] && !p[13] &&
-           p[14] == 0xc6 && p[15] == r && p[16] == 0x5c && !p[17];
+    int base, disp, size, reg;  /* reg: the source register, -1 for an immediate */
+    DWORD imm;
+    int imm_off;                /* offset of the immediate in the instruction */
+};
+
+/* One "mov [base+disp8], imm/reg" at p (no SIB, no 64-bit store). Returns its
+   length, 0 if p holds something else. */
+static int parse_store(const BYTE *p, struct store *s)
+{
+    int n = 0, rex = 0;
+    BYTE op, modrm;
+
+    if ((p[0] & 0xf0) == 0x40) rex = p[n++];
+    if (rex & 8) return 0;
+    op = p[n++];
+    modrm = p[n++];
+    if ((modrm & 0xc0) != 0x40 || (modrm & 7) == 4) return 0;
+    s->base = (modrm & 7) | (rex & 1) << 3;
+    s->disp = p[n++];
+    s->reg = -1;
+    s->imm = 0;
+    s->imm_off = n;
+    switch (op)
+    {
+    case 0xc7:
+    case 0xc6:
+        /* the opcode needs only REX.B: a compiler emits no other REX bits */
+        if (modrm & 0x38 || (rex && rex != 0x41)) return 0;
+        s->size = op == 0xc7 ? 4 : 1;
+        memcpy(&s->imm, p + n, s->size);
+        return n + s->size;
+    case 0x89:
+    case 0x88:
+        s->size = op == 0x89 ? 4 : 1;
+        s->reg = (modrm >> 3 & 7) | (rex & 4) << 1;
+        if (op == 0x88 && !rex && s->reg >= 4) return 0;  /* ah, ch, dh, bh */
+        return n;
+    }
+    return 0;
 }
 
-#define SITE_LEN 18
+/* "xor rN,rN" (32-bit, opcode 31 or 33) at p. Returns its length and sets *reg. */
+static int parse_xor_self(const BYTE *p, int *reg)
+{
+    int n = 0, rex = 0;
+
+    if ((p[0] & 0xf0) == 0x40) rex = p[n++];
+    if ((rex & 0x0a) || (p[n] != 0x31 && p[n] != 0x33) || (p[n + 1] & 0xc0) != 0xc0) return 0;
+    if ((p[n + 1] >> 3 & 7) != (p[n + 1] & 7) || !(rex & 4) != !(rex & 1)) return 0;
+    *reg = (p[n + 1] & 7) | (rex & 1) << 3;
+    return n + 2;
+}
+
+/* Is p the start of a site with the given videoApi value? Returns the site's
+   length and sets *imm to the offset of the byte to patch; 0 if not. */
+static int match_site(const BYTE *p, BYTE api, int *imm)
+{
+    struct store a, b, c;
+    int n, len, zero = -1;
+
+    if (!(n = parse_store(p, &a)) || a.disp != 0x20 || a.size != 4 || a.reg >= 0 || a.imm != api) return 0;
+    *imm = a.imm_off;
+    n += parse_xor_self(p + n, &zero);
+    if (!(len = parse_store(p + n, &b)) || b.base != a.base || b.disp != 0x48 || b.size != 4) return 0;
+    n += len;
+    if (!(len = parse_store(p + n, &c)) || c.base != a.base || c.disp != 0x5c || c.size != 1) return 0;
+    n += len;
+    if (b.reg < 0 ? b.imm != 0 : zero >= 0 && b.reg != zero) return 0;
+    if (c.reg < 0 ? c.imm != 0 : c.reg != (zero >= 0 ? zero : b.reg)) return 0;
+    return n;
+}
+
+#define SITE_MAX 24  /* the longest site: REX on every store, two imm32 and a xor */
 #define MAX_SITES 8
 
 BOOL readable(const BYTE *start, SIZE_T size)
@@ -509,8 +584,9 @@ BOOL readable(const BYTE *start, SIZE_T size)
     return TRUE;
 }
 
-/* Finds the sites with the given videoApi value in the module's code. */
-static int find_sites(HMODULE mod, BYTE api, BYTE **sites)
+/* Finds the sites with the given videoApi value in the module's code. sites[]
+   gets their starts, imms[] the offset of the byte to patch in each. */
+static int find_sites(HMODULE mod, BYTE api, BYTE **sites, int *imms)
 {
     BYTE *base = (BYTE *)mod;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
@@ -521,14 +597,16 @@ static int find_sites(HMODULE mod, BYTE api, BYTE **sites)
     {
         BYTE *start = base + sec[i].VirtualAddress;
         SIZE_T size = sec[i].Misc.VirtualSize;
+        int len, imm;
 
-        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || size < SITE_LEN) continue;
+        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || size < SITE_MAX) continue;
         if (!readable(start, size)) { log_msg("tv patch: section %.8s not readable", sec[i].Name); continue; }
-        for (BYTE *p = start; p + SITE_LEN <= start + size; p++)
-            if (*p == 0xc7 && match_site(p, api))
+        for (BYTE *p = start; p + SITE_MAX <= start + size; p++)
+            if ((*p == 0xc7 || (*p == 0x41 && p[1] == 0xc7)) && (len = match_site(p, api, &imm)))
             {
-                if (count < MAX_SITES) sites[count] = p;
+                if (count < MAX_SITES) { sites[count] = p; imms[count] = imm; }
                 count++;
+                p += len - 1;
             }
     }
     return count;
@@ -537,6 +615,7 @@ static int find_sites(HMODULE mod, BYTE api, BYTE **sites)
 static DWORD WINAPI patch_thread(void *arg)
 {
     BYTE *sites[MAX_SITES];
+    int imms[MAX_SITES];
     HMODULE mod = NULL;
     int count, done = 0;
 
@@ -550,17 +629,17 @@ static DWORD WINAPI patch_thread(void *arg)
     if (!mod) { log_msg("tv patch: Match3D.Native.dll never loaded, nothing patched"); return 0; }
     RebornWasdInstall(mod);  /* wasd.c */
 
-    count = find_sites(mod, 2, sites);
+    count = find_sites(mod, 2, sites, imms);
     if (count != 2)
     {
-        int already = find_sites(mod, 0, sites);
+        int already = find_sites(mod, 0, sites, imms);
         if (!count && already == 2) log_msg("tv patch: already applied");
         else log_msg("tv patch: found %d WinRT sites (expected 2), runtime changed - nothing patched", count);
         return 0;
     }
     for (int i = 0; i < count; i++)
     {
-        BYTE *imm = sites[i] + 3;
+        BYTE *imm = sites[i] + imms[i];
         DWORD old;
 
         if (!VirtualProtect(imm, 1, PAGE_EXECUTE_READWRITE, &old))
