@@ -32,10 +32,14 @@ connection.
    curl -fLO https://github.com/kinragiez/m3dr-unix-patcher/releases/latest/download/m3dr-patcher && bash m3dr-patcher
    ```
 
-2. **Download the game when its website opens.** On
-   [match3d.top/download](https://match3d.top/download), click **Download for Windows**. You
-   don't need to do anything with the file: the patcher finds it in your Downloads folder and
-   unpacks it. If you downloaded it before, it finds that one.
+2. **Let the patcher download the game.** It asks first, then downloads Match3D Reborn (about
+   9 GB) from the developers' server and unpacks it. That takes a while. If the download stops,
+   paste the line again: it goes on where it stopped. If the game's ZIP is already in your
+   Downloads folder, the patcher uses that one. *(Not released yet. Until then, the patcher opens
+   the game's website, but its **Download for Windows** button now gives only the game's
+   launcher, not the game. Download the
+   [whole game](https://downloads.match3d.top/match3d-downloads/client/325/c29fb6d543a03125/Match3D-Reborn-Client.zip)
+   (8.7 GB) into your Downloads folder instead; the patcher finds it there.)*
 
 3. **Answer the patcher's questions.** Pressing Enter takes the suggested answer. It asks before
    it installs anything on your system, such as Lutris, and may ask for your password for that.
@@ -73,18 +77,22 @@ It does these steps for you, and asks before each bigger one:
 
 1. **Downloads the newest patch** from this project's releases and checks that it arrived
    intact.
-2. **Installs Lutris** if you don't have it, and the system packages the game needs, for example
+2. **Gets the game** if it isn't on your PC yet: downloads it from the developers' server and
+   unpacks it to `~/Games/Match3D-Reborn` *(not released yet)*.
+3. **Installs Lutris** if you don't have it, and the system packages the game needs, for example
    for playing videos.
-3. **Installs Wine for this game.** [Wine](https://www.winehq.org/) runs Windows programs on
+4. **Installs Wine for this game.** [Wine](https://www.winehq.org/) runs Windows programs on
    Linux. The patcher adds its own copy of Wine 11.23 to Lutris, with the patch's fixes in it.
    Your other Wine versions and games stay as they are.
-4. **Creates a Windows folder for the game** (a "Wine prefix", in `~/Games/match3d-reborn-prefix`)
+5. **Creates a Windows folder for the game** (a "Wine prefix", in `~/Games/match3d-reborn-prefix`)
    and puts the patch's files and settings into it.
-5. **Adds Match3D Reborn to Lutris**, ready to start.
-6. **Checks everything** and prints a summary: ✓ means fine, **!** is worth a look, ✗ needs
+6. **Adds Match3D Reborn to Lutris**, ready to start.
+7. **Checks everything** and prints a summary: ✓ means fine, **!** is worth a look, ✗ needs
    fixing (the line says how).
 
-It never changes the game's own files.
+It never changes the game's own files, with one exception that it asks about first: a game stuck
+on version 303 gets the developers' own fix for that (see
+[If something goes wrong](#if-something-goes-wrong)) *(not released yet)*.
 
 ## How the fixes work
 
@@ -135,6 +143,8 @@ how many TV links played.
 
    | Problem | What to do |
    | --- | --- |
+   | On the first start, a window says **You must install .NET to run this application**, or the launcher says **Action needed: Choose the game folder or original ZIP** | The game folder has only the game's launcher: the website's **Download for Windows** ZIP has nothing else in it since December 2026. Paste the install line again and let it fix the problems: it downloads the game into that folder *(not released yet)*. |
+   | The game stays on version 303 and never updates | The game still asks the developers' old update server for updates. Paste the install line again and let it fix the problems. After you say yes, it makes the developers' own fix: it changes two lines in the game's `Data/projectchat.client.json` and keeps a copy of the old file. The next start updates the game *(not released yet)*. |
    | The game freezes before its window appears | Run `./m3dr-patcher update`. Lutris probably isn't using the patch's Wine (`wine-11.23-amd64-m3dr`) for the game any more. |
    | TVs show the link but stay black, or say "video unavailable" | Wait a little: a TV starts once its video is downloaded, from a few seconds up to a minute for a long one. A video that takes longer than 45 seconds to download shows "video unavailable", and live streams (Twitch, YouTube live) don't work in the current version. The next one plays both, and starts a video within a few seconds while it downloads *(not released yet)*. If no TV ever plays, the patcher's check lists what's missing. |
    | The launcher closes with error 0xe0434352 | In Lutris, open the game's Wine options and remove the DLL override for `mscoree`. |
@@ -166,21 +176,31 @@ you want.
 
 1. Downloads the newest patch (`m3dr-linux-patch.tar.gz`) from this repository's releases and
    checks its SHA-256.
-2. Finds Lutris (native or Flatpak). If neither is installed, it offers to install it with your
+2. Finds the game: a folder with `Match3D Reborn.exe` and `Data/` next to the patcher, or a ZIP
+   of the full game in the current folder or Downloads. ZIPs and folders with only the launcher
+   (the website's ZIP since December 2026) don't count. Otherwise it downloads the full game's
+   ZIP from `downloads.match3d.top`, with the link it finds in the newest launcher on the
+   developers' update server, into Downloads (resumable), and unpacks it into a temporary folder
+   next to the target, checking each file's CRC *(not released yet)*. See
+   [docs/how-it-works.md](docs/how-it-works.md#8-getting-the-game).
+3. Finds Lutris (native or Flatpak). If neither is installed, it offers to install it with your
    package manager or from Flathub, or to let you install it yourself.
-3. Checks for `python3`, `ffmpeg`, the GStreamer plugins for MP4 video, the Linux libraries
+4. Checks for `python3`, `ffmpeg`, the GStreamer plugins for MP4 video, the Linux libraries
    Wine loads (window, fonts, secure downloads, sound), the Vulkan loader and a Vulkan driver
    for each graphics card, and offers to install what's missing.
-4. Installs Kron4ek's `wine-11.23-amd64` into Lutris's Wine runners as `wine-11.23-amd64-m3dr`
+5. Installs Kron4ek's `wine-11.23-amd64` into Lutris's Wine runners as `wine-11.23-amd64-m3dr`
    (checksum-pinned) and replaces its `ntdll.dll` with the patch's, which can skip one DLL's TLS
    callbacks and maps the game's big DLLs from page-aligned copies (less memory). DXVK 2.6.2 goes
    into Lutris's runtime folder if Lutris doesn't have it.
-5. Creates a Wine prefix (default `~/Games/match3d-reborn-prefix`), copies `rebornmf.dll` into it,
+6. Creates a Wine prefix (default `~/Games/match3d-reborn-prefix`), copies `rebornmf.dll` into it,
    writes the registry settings and maps a drive letter to the game's folder.
-6. Adds a **Match3D Reborn** entry to Lutris: `wine-11.23-amd64-m3dr`, DXVK on,
+7. Adds a **Match3D Reborn** entry to Lutris: `wine-11.23-amd64-m3dr`, DXVK on,
    `WINE_SKIP_TLS_CALLBACKS=GameAssembly.dll`, `WINE_ALIGNED_DLL_CACHE` (the folder for those
    copies) and two .NET environment variables. Lutris's game list is backed up first.
-7. Checks the game files against the patch and prints a summary.
+8. Switches a game on version 303 to the developers' current update server after asking
+   (see [docs/how-it-works.md](docs/how-it-works.md#9-games-stuck-on-version-303)) *(not
+   released yet)*.
+9. Checks the game files against the patch and prints a summary.
 
 </details>
 
@@ -222,16 +242,16 @@ m3dr-patcher [command] [options]
 | Command | What it does |
 | --- | --- |
 | *(none)* | `install` if Match3D Reborn isn't in Lutris yet, otherwise `check` |
-| `install` | sets everything up |
+| `install` | sets everything up; downloads the game when it isn't on your PC yet *(not released yet)* |
 | `check` | checks the setup and whether the current game build still matches the patch. Changes nothing |
-| `update` | downloads the newest patch and applies it to every Match3D Reborn entry in Lutris, then checks. Asks before it moves an entry to another Wine version |
+| `update` | downloads the newest patch and applies it to every Match3D Reborn entry in Lutris, then checks. Asks before it moves an entry to another Wine version. Puts the game into a game folder that has only its launcher, and moves a game stuck on version 303 to the current update server, after asking *(not released yet)* |
 | `uninstall` | removes what the patcher added, asking about each part. Never touches the game files |
 | `report` | collects the check output and logs into `~/m3dr-report-<time>.tar.gz` for a bug report |
 | `help` | shows the help |
 
 | Option | Meaning |
 | --- | --- |
-| `--game-dir DIR` | the Match3D Reborn folder (default: the patcher's folder, then the current folder) |
+| `--game-dir DIR` | the Match3D Reborn folder (default: the patcher's folder, then the current folder; without one, `install` looks for the game's ZIP in Downloads or downloads the game) |
 | `--prefix DIR` | Wine prefix for a new install (default `~/Games/match3d-reborn-prefix`) |
 | `--lutris native\|flatpak` | which Lutris to use (default: whichever is installed) |
 | `--patch-dir PATH` | use a local patch folder or `.tar.gz` instead of downloading one |
@@ -400,7 +420,7 @@ Releases are built by GitHub Actions when a `v*` tag is pushed (see
 | Path | What |
 | --- | --- |
 | `m3dr-patcher` | the patcher (bash) |
-| `tools/m3dr_tool.py` | its helper: Lutris database and config, game-file checks, registry file, log summary (Python standard library only) |
+| `tools/m3dr_tool.py` | its helper: Lutris database and config, game-file checks, registry file, log summary, finding, downloading and unpacking the game, the update server switch (Python standard library only) |
 | `tools/build.sh` | builds the DLLs and the patch archive |
 | `manifest.json` | Wine, Wine source and DXVK downloads with checksums, and the game builds the patch was tested with |
 | `src/rebornmf/` | `rebornmf.dll`: TV backend switch, http/HLS, picture bridge, seeking, WASD fixes, texture size. `tests/` has small Windows test programs |

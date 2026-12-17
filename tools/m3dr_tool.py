@@ -11,6 +11,12 @@
   reg-file      --out F [--helper CMD] [--uninstall]   registry changes for the prefix
   tv-handlers   --prefix P                       are the TV video handlers registered (64-bit view)
   log-summary   --prefix P                       what the last game session logged
+  find-game     [--folders-in D] DIR...          game ZIPs (and folders) in DIRs, full game or launcher only
+  game-zip-url  [--offline]                      size and link of the full game's ZIP
+  free-space    --need DIR BYTES ...             is there room (exit 1 and a message if not)
+  unpack-game   --zip Z --dest D [--progress]    unpacks the full game's ZIP into a new folder
+  update-channel --game-dir D [--switch]         the update server the game uses; --switch moves
+                                                 an old install (game 303) to the current one
   vercmp        A B                              prints -1, 0 or 1
 
 Only the Python standard library is used. PyYAML is used when present (it is
@@ -28,8 +34,13 @@ import re
 import shutil
 import sqlite3
 import struct
+import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
+import zipfile
+import zlib
 
 PRODUCT = "Match3D Reborn"
 SLUG = "match3d-reborn"
@@ -572,6 +583,290 @@ def runtime(args):
     out_json(result)
 
 
+# ------------------------------------------------------- the game files ----
+#
+# Since December 2026 the website's "Download for Windows" ZIP holds only the
+# launcher (Match3D Reborn.exe and .dll, for updating an old install). The
+# full game is a separate ZIP whose link is in the launcher. A game folder has
+# the launcher and a Data folder.
+
+DOWNLOADS = "https://downloads.match3d.top/match3d-downloads"
+# The update server the launcher reads from Data/projectchat.client.json.
+# Installs from before December 2026 (game 303) point at the old one, which
+# gets no new versions; the developers' own update tool switches them over.
+CHANNEL_URL = DOWNLOADS + "/classic-v2/manifest.json"
+CHANNEL_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEUZRpuvopt7aX0prxwJLs/4lpLyM9yUFzHLwbVMrxwin2aORNBCYZdgeUul4nF0rwqTf9RPM/0z7oz1cSeZhuDQ=="
+OLD_CHANNEL_URLS = (DOWNLOADS + "/updates/current/manifest.json",
+                    "https://downloads.match3d.space/match3d-downloads/updates/current/manifest.json",
+                    "https://reborn.match3d.space/updates/current/manifest.json")
+OLD_CHANNEL_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQ5JeH31tMDcjhO1pSdqcED8REFAdYY9PTYoWl+Q+ApKapPZDCXIObev2VgGfDuEq/qD2J8P5UA2UaZyUwNYLpA=="
+CLIENT_JSON = (os.path.join("Data", "projectchat.client.json"), "projectchat.client.json")
+LAUNCHER_DLL = "Match3D Reborn.dll"
+# The full game's ZIP when this patch was made. game-zip-url looks for a newer
+# link in the newest launcher first.
+GAME_ZIP_URL = DOWNLOADS + "/client/325/c29fb6d543a03125/Match3D-Reborn-Client.zip"
+GAME_ZIP_RE = re.compile(re.escape(DOWNLOADS) + r"/client/\d+/[0-9a-f]{16}/Match3D-Reborn-Client\.zip")
+USER_AGENT = "m3dr-patcher"  # the download server refuses Python's own
+
+
+# Files that may be in a launcher-only folder the game goes into (.local: the
+# launcher's logs and state).
+KEEP_IN_GAME_DIR = {"m3dr-patcher", "m3dr-patcher-macos", ".DS_Store", ".local"}
+
+
+def fail(msg):
+    print(msg)
+    sys.exit(1)
+
+
+def gb(n):
+    return f"{n / 1e9:.1f} GB"
+
+
+def zip_kind(names):
+    """("game" or "launcher", the folder inside the ZIP), or ("", "")."""
+    exe = next((n for n in names if (n == EXE or n.endswith("/" + EXE)) and not n.startswith("__MACOSX/")), None)
+    if exe is None:
+        return "", ""
+    top = exe[: -len(EXE)]
+    return ("game" if any(n.startswith(top + "Data/") for n in names) else "launcher"), top
+
+
+def folder_kind(d):
+    if not os.path.isfile(os.path.join(d, EXE)):
+        return ""
+    return "game" if os.path.isdir(os.path.join(d, "Data")) else "launcher"
+
+
+def listdir(d):
+    try:
+        return sorted(os.listdir(d))
+    except OSError:
+        return []
+
+
+def find_game(args):
+    """Prints "zip PATH" and "dir PATH" for the full game, "launcher-zip PATH"
+    and "launcher-dir PATH" for the launcher alone, for the ZIPs in each DIR
+    (or a ZIP given as DIR). Folders only inside --folders-in (Safari unpacks
+    downloaded ZIPs there). A ZIP that opens is complete: browsers download
+    under another name."""
+    seen = set()
+    for d in args.dirs:
+        given = os.path.isfile(d)
+        for name in [os.path.basename(d)] if given else listdir(d):
+            path = os.path.realpath(os.path.join(os.path.dirname(d), name) if given else os.path.join(d, name))
+            if path in seen:
+                continue
+            seen.add(path)
+            if (given or name.lower().endswith(".zip")) and os.path.isfile(path):
+                try:
+                    with zipfile.ZipFile(path) as zf:
+                        kind, _ = zip_kind(zf.namelist())
+                except (OSError, zipfile.BadZipFile):
+                    continue
+                if kind:
+                    print(("zip " if kind == "game" else "launcher-zip ") + path)
+            elif args.folders_in and os.path.realpath(d) == os.path.realpath(args.folders_in) and os.path.isdir(path):
+                for sub in [path] + [os.path.join(path, s) for s in listdir(path)]:
+                    kind = folder_kind(sub) if os.path.isdir(sub) else ""
+                    if kind:
+                        print(("dir " if kind == "game" else "launcher-dir ") + sub)
+                        break
+
+
+def http(url, head=False, limit=64 << 20):
+    """The body of url (bytes), or for head=True its size (int); None if it
+    can't be fetched. curl or wget when there (a private Python may have no
+    certificates), else urllib."""
+    if shutil.which("curl"):
+        cmd = ["curl", "-fsSL", "--connect-timeout", "15", "--max-time", "300", "-A", USER_AGENT]
+        cmd += ["-I", url] if head else ["--max-filesize", str(limit), url]
+    elif shutil.which("wget"):
+        cmd = ["wget", "-q", "-T", "60", "-U", USER_AGENT] + (["-S", "--spider", url] if head else ["-O", "-", url])
+    else:
+        cmd = None
+    try:
+        if cmd:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=330)
+            if r.returncode != 0:
+                return None
+            if not head:
+                return r.stdout
+            sizes = re.findall(r"(?im)^\s*content-length:\s*(\d+)", (r.stdout + r.stderr).decode("latin-1"))
+            return int(sizes[-1]) if sizes else None
+        req = urllib.request.Request(url, method="HEAD" if head else "GET", headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return int(resp.headers.get("Content-Length") or 0) or None if head else resp.read(limit)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def newest_game_zip_url():
+    """The full game ZIP's link in the newest launcher on the update server."""
+    data = http(CHANNEL_URL)
+    try:
+        payload = json.loads(base64.b64decode(json.loads(data)["payload"]))
+        entry = next(f for f in payload["files"] if f["path"] == LAUNCHER_DLL)
+        url = (f"{DOWNLOADS}/classic-v2/files/{urllib.parse.quote(LAUNCHER_DLL)}"
+               f"?release={urllib.parse.quote(str(payload['releaseId']))}&sha256={entry['sha256']}")
+    except (TypeError, ValueError, KeyError, StopIteration):
+        return None
+    dll = http(url)
+    if not dll or hashlib.sha256(dll).hexdigest() != entry["sha256"].lower():
+        return None
+    # .NET keeps its strings in UTF-16, at even or odd offsets.
+    for text in (dll.decode("utf-16-le", "ignore"), dll[1:].decode("utf-16-le", "ignore"), dll.decode("latin-1")):
+        m = GAME_ZIP_RE.search(text)
+        if m:
+            return m.group(0)
+    return None
+
+
+def game_zip_url(args):
+    """Prints "SIZE URL"; SIZE is 0 when the server can't be reached.
+    M3DR_GAME_ZIP_URL (tests only) replaces the link."""
+    if args.offline:
+        print(0, GAME_ZIP_URL)
+        return
+    test_url = os.environ.get("M3DR_GAME_ZIP_URL")
+    for url in [test_url] if test_url else dict.fromkeys(u for u in (newest_game_zip_url(), GAME_ZIP_URL) if u):
+        size = http(url, head=True)
+        if size:
+            print(size, url)
+            return
+    print(0, GAME_ZIP_URL)
+
+
+def existing_dir(d):
+    d = os.path.abspath(d)
+    while not os.path.isdir(d):
+        d = os.path.dirname(d)
+    return d
+
+
+def free_space(args):
+    need = {}
+    for d, n in args.need:
+        d = existing_dir(d)
+        entry = need.setdefault(os.stat(d).st_dev, [0, shutil.disk_usage(d).free, d])
+        entry[0] += int(n)
+    short = [f"{gb(n)} free space in {d} (there is {gb(free)})" for n, free, d in need.values()
+             if free < n + (512 << 20)]
+    if short:
+        fail("this needs " + " and ".join(short))
+
+
+def unpack_game(args):
+    dest = os.path.abspath(args.dest)
+    try:
+        zf = zipfile.ZipFile(args.zip)
+    except (OSError, zipfile.BadZipFile) as e:
+        fail(f"can't open {args.zip}: {e}")
+    kind, top = zip_kind(zf.namelist())
+    if kind != "game":
+        fail(f"{args.zip} isn't the full game" + (" (it's only the game's launcher)" if kind else ""))
+    members = [i for i in zf.infolist() if i.filename.startswith(top) and i.filename != top]
+    # A folder with only the launcher in it (the website's ZIP) can take the
+    # game: the game has the same files.
+    in_zip = {i.filename[len(top):].split("/")[0] for i in members}
+    extra = [n for n in listdir(dest) if n not in in_zip and n not in KEEP_IN_GAME_DIR] if os.path.isdir(dest) else []
+    if os.path.exists(dest) and (not os.path.isdir(dest) or extra):
+        fail(f"{dest} isn't an empty folder; choose a new or empty one")
+    total = sum(i.file_size for i in members)
+    parent = os.path.dirname(dest)
+    os.makedirs(parent, exist_ok=True)
+    free = shutil.disk_usage(parent).free
+    if free < total + (256 << 20):
+        fail(f"unpacking needs {gb(total)} free space in {parent}; there is {gb(free)}")
+    # Unpacked next to the folder first, so a stopped unpack never looks like a game folder.
+    work = dest + ".m3dr-unpacking"
+    if os.path.lexists(work):
+        shutil.rmtree(work)
+    os.makedirs(work)
+    root = os.path.realpath(work) + os.sep
+    done, shown, tty = 0, 0, args.progress and sys.stderr.isatty()
+    try:
+        for info in members:
+            target = os.path.realpath(os.path.join(work, info.filename[len(top):]))
+            if not target.startswith(root):
+                continue                                   # skip unsafe paths
+            if info.is_dir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with zf.open(info) as src, open(target, "wb") as out:   # zipfile checks each file's CRC
+                shutil.copyfileobj(src, out, 1 << 20)
+            done += info.file_size
+            pct = done * 100 // max(total, 1)
+            if args.progress and pct // 10 != shown // 10 or tty and pct != shown:
+                sys.stderr.write(f"\r  - unpacked {pct}%" if tty else f"  - unpacked {pct}%\n")
+                sys.stderr.flush()
+                shown = pct
+    except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+        shutil.rmtree(work, ignore_errors=True)
+        fail(f"the ZIP is damaged ({e}); delete {args.zip} and download it again")
+    except OSError as e:
+        shutil.rmtree(work, ignore_errors=True)
+        fail(f"couldn't unpack {args.zip}: {e}")
+    if tty:
+        sys.stderr.write("\n")
+    if os.path.isdir(dest):
+        for name in os.listdir(work):
+            os.replace(os.path.join(work, name), os.path.join(dest, name))
+        os.rmdir(work)
+    else:
+        os.rename(work, dest)
+    print(dest)
+
+
+def update_channel(args):
+    """Prints current, old PATH, other URL or missing; with --switch, an old
+    install's file gets the current server (a backup is kept): switched BACKUP."""
+    path = next((p for p in (os.path.join(args.game_dir, c) for c in CLIENT_JSON) if os.path.isfile(p)), None)
+    if not path:
+        print("missing")
+        return
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        cfg = json.loads(raw.decode("utf-8-sig"))
+        upd = cfg.get("update") or {}
+        url, key = upd.get("manifestUrl", ""), upd.get("publicKeySpki", "")
+    except (ValueError, AttributeError):
+        print("other unreadable")
+        return
+    if url == CHANNEL_URL and key == CHANNEL_KEY:
+        print("current")
+        return
+    if url not in OLD_CHANNEL_URLS or key != OLD_CHANNEL_KEY:
+        print("other " + (url or "none"))
+        return
+    if not args.switch:
+        print("old " + path)
+        return
+    # Only the two values change; the rest of the file stays byte for byte.
+    new = raw
+    for old, cur in ((url, CHANNEL_URL), (key, CHANNEL_KEY)):
+        quoted = json.dumps(old).encode()
+        if new.count(quoted) != 1:
+            fail(f"{path} doesn't look as expected; nothing changed")
+        new = new.replace(quoted, json.dumps(cur).encode())
+    check = json.loads(new.decode("utf-8-sig"))
+    if check["update"] != dict(upd, manifestUrl=CHANNEL_URL, publicKeySpki=CHANNEL_KEY) or \
+            {k: v for k, v in check.items() if k != "update"} != {k: v for k, v in cfg.items() if k != "update"}:
+        fail(f"{path} doesn't look as expected; nothing changed")
+    backup = path + ".before-m3dr-update-channel"
+    if os.path.exists(backup):
+        backup += time.strftime("-%Y%m%d-%H%M%S")
+    shutil.copy2(path, backup)
+    tmp = path + ".m3dr-new"
+    with open(tmp, "wb") as f:
+        f.write(new)
+    os.replace(tmp, path)
+    print("switched " + backup)
+
+
 # ------------------------------------------------------------ registry ----
 
 def reg_escape(s):
@@ -812,6 +1107,15 @@ def main():
     s = sub.add_parser("tv-handlers"); s.add_argument("--prefix", required=True); s.set_defaults(fn=tv_handlers)
     s = sub.add_parser("log-summary"); s.add_argument("--prefix", required=True)
     s.add_argument("--native-seeking", action="store_true"); s.set_defaults(fn=log_summary)
+    s = sub.add_parser("find-game"); s.add_argument("dirs", nargs="+"); s.add_argument("--folders-in", default="")
+    s.set_defaults(fn=find_game)
+    s = sub.add_parser("game-zip-url"); s.add_argument("--offline", action="store_true"); s.set_defaults(fn=game_zip_url)
+    s = sub.add_parser("free-space"); s.add_argument("--need", nargs=2, action="append", required=True, metavar=("DIR", "BYTES"))
+    s.set_defaults(fn=free_space)
+    s = sub.add_parser("unpack-game"); s.add_argument("--zip", required=True); s.add_argument("--dest", required=True)
+    s.add_argument("--progress", action="store_true"); s.set_defaults(fn=unpack_game)
+    s = sub.add_parser("update-channel"); s.add_argument("--game-dir", required=True); s.add_argument("--switch", action="store_true")
+    s.set_defaults(fn=update_channel)
     s = sub.add_parser("vercmp"); s.add_argument("a"); s.add_argument("b"); s.set_defaults(fn=vercmp)
     args = p.parse_args()
     args.fn(args)

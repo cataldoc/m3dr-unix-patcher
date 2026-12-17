@@ -88,20 +88,23 @@ Usage: m3dr-patcher [command] [options]
 
 Commands:
   (none)      install if Match3D Reborn isn't in Lutris yet, otherwise check it
-  install     set everything up: Lutris, Wine 11.23, the Wine prefix, the
-              patches and the Lutris entry
+  install     set everything up: the game (downloaded when it isn't on this
+              PC yet), Lutris, Wine 11.23, the Wine prefix, the patches and
+              the Lutris entry
   check       check the setup and whether the current game build still matches
               the patches (nothing is changed)
   update      download the newest patch and apply it to every Match3D Reborn
               entry in Lutris, then check (asks before moving an entry from
-              Wine 8.3 to Wine 11.23)
+              Wine 8.3 to Wine 11.23, and before moving a game stuck on
+              version 303 to the current update server)
   uninstall   remove what the patcher added (asks about each part)
   report      collect logs into a .tar.gz for a bug report
   help        show this help
 
 Options:
   --game-dir DIR      the Match3D Reborn folder (default: this file's folder,
-                      then the current folder)
+                      then the current folder; without one, install finds the
+                      game's ZIP in Downloads or downloads the game)
   --prefix DIR        Wine prefix for a new install
                       (default: ~/Games/match3d-reborn-prefix)
   --lutris KIND       native or flatpak (default: whichever is installed)
@@ -116,7 +119,7 @@ Options:
 Each run first updates m3dr-patcher itself when a newer release is out
 (M3DR_NO_SELF_UPDATE=1 turns that off).
 
-Game download: $SITE    Bugs: $ISSUES
+Game: $SITE    Bugs: $ISSUES
 EOF
 }
 
@@ -140,11 +143,43 @@ fetch() {
         if [ -n "$quiet" ]; then wget -q -O "$out" "$url"; else wget -q --show-progress -O "$out" "$url"; fi
     else
         python3 -c 'import sys, shutil, urllib.request
-with urllib.request.urlopen(sys.argv[1], timeout=60) as r, open(sys.argv[2], "wb") as f: shutil.copyfileobj(r, f)' "$url" "$out"
+req = urllib.request.Request(sys.argv[1], headers={"User-Agent": "m3dr-patcher"})
+with urllib.request.urlopen(req, timeout=60) as r, open(sys.argv[2], "wb") as f: shutil.copyfileobj(r, f)' "$url" "$out"
     fi
 }
 
+# download_resume URL FILE SIZE: downloads a big file into FILE, going on
+# from where an earlier try stopped, and tries again when the connection
+# drops. SIZE 0: unknown.
+download_resume() {
+    local url="$1" out="$2" size="$3" try got bar=(-sS)
+    [ -t 2 ] && bar=(--progress-bar)
+    for try in 1 2 3 4 5 6; do
+        got="$(file_size "$out")"
+        if [ "$size" -gt 0 ]; then
+            [ "$got" -eq "$size" ] && return 0
+            [ "$got" -gt "$size" ] && { rm -f "$out"; got=0; }
+        fi
+        [ "$try" = 1 ] || { info "the download stopped at $(gb "$got"); going on in 10 seconds (try $try of 6)"; sleep 10; }
+        if have curl; then
+            curl -fL -A m3dr-patcher --connect-timeout 15 -C - "${bar[@]}" -o "$out" "$url"
+        elif have wget; then
+            wget -c -U m3dr-patcher -q $([ -t 2 ] && echo --show-progress) -O "$out" "$url"
+        else
+            python3 -c 'import os, shutil, sys, urllib.request
+url, out = sys.argv[1], sys.argv[2]
+got = os.path.getsize(out) if os.path.exists(out) else 0
+req = urllib.request.Request(url, headers={"User-Agent": "m3dr-patcher", "Range": "bytes=%d-" % got})
+with urllib.request.urlopen(req, timeout=60) as r, open(out, "ab" if r.status == 206 else "wb") as f:
+    shutil.copyfileobj(r, f, 1 << 20)' "$url" "$out"
+        fi && [ "$size" = 0 ] && return 0
+    done
+    [ "$size" -gt 0 ] && [ "$(file_size "$out")" -eq "$size" ]
+}
+
 sha256() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+file_size() { stat -c %s "$1" 2>/dev/null || echo 0; }
+gb() { awk -v n="$1" 'BEGIN { printf "%.1f GB", n / 1e9 }'; }
 
 # The Python half of the patcher: from the patch, else the last download,
 # else a source checkout next to this file.
@@ -425,119 +460,184 @@ self_update() {
 
 # ---------------------------------------------------------------- the game --
 
-is_game_dir() { [ -f "$1/$GAME_EXE" ]; }
+# A game folder has the launcher and its Data folder. Since December 2026 the
+# website's "Download for Windows" ZIP holds only the launcher (for updating an
+# old install); the full game is a separate download.
+is_game_dir() { [ -f "$1/$GAME_EXE" ] && [ -d "$1/Data" ]; }
+is_launcher_dir() { [ -f "$1/$GAME_EXE" ] && [ ! -d "$1/Data" ]; }
+LAUNCHER_ONLY="has only the game's launcher, not the game itself (its Data folder is missing)"
+LAUNCHER_DIR=""
 
 find_game_dir() {
     if [ -n "$GAME_DIR" ]; then
+        if is_launcher_dir "$GAME_DIR"; then  # install puts the game into it
+            LAUNCHER_DIR="$(cd "$GAME_DIR" && pwd -P)" GAME_DIR=""
+            return 1
+        fi
         is_game_dir "$GAME_DIR" || die "\"$GAME_EXE\" isn't in $GAME_DIR"
         GAME_DIR="$(cd "$GAME_DIR" && pwd -P)"; return 0
     fi
     local d
     for d in "$SELF_DIR" "$PWD"; do
         is_game_dir "$d" && { GAME_DIR="$(cd "$d" && pwd -P)"; return 0; }
+        is_launcher_dir "$d" && LAUNCHER_DIR="$d"
     done
     return 1
 }
 
-# Lists ZIP files in the usual places that contain the game.
+downloads_dir() {
+    local d=""
+    have xdg-user-dir && d="$(xdg-user-dir DOWNLOAD 2>/dev/null)"
+    { [ -n "$d" ] && [ "$d" != "$HOME" ] && [ -d "$d" ]; } || d="$HOME/Downloads"
+    printf '%s\n' "$d"
+}
+
+# Lists the game's ZIPs in the usual places: "zip PATH" for the full game,
+# "launcher-zip PATH" for the launcher alone.
 find_game_zips() {
-    local dirs=("$PWD" "$SELF_DIR")
-    have xdg-user-dir && dirs+=("$(xdg-user-dir DOWNLOAD 2>/dev/null)")
-    dirs+=("$HOME/Downloads")
-    python3 - "${dirs[@]}" <<'EOF'
-import os, sys, zipfile
-seen = set()
-for d in sys.argv[1:]:
-    if not d or not os.path.isdir(d):
-        continue
-    for name in sorted(os.listdir(d)):
-        path = os.path.realpath(os.path.join(d, name))
-        if not name.lower().endswith(".zip") or path in seen:
-            continue
-        seen.add(path)
-        try:
-            if any(n.endswith("Match3D Reborn.exe") for n in zipfile.ZipFile(path).namelist()):
-                print(path)
-        except (OSError, zipfile.BadZipFile):
-            pass
-EOF
+    local dirs=("$PWD" "$SELF_DIR" "$(downloads_dir)" "$HOME/Downloads")
+    tool find-game "${dirs[@]}" 2>/dev/null
 }
 
-extract_game_zip() {  # extract_game_zip ZIP DEST: prints the folder with the exe
-    python3 - "$1" "$2" <<'EOF'
-import os, sys, zipfile
-zf, dest = zipfile.ZipFile(sys.argv[1]), sys.argv[2]
-exe = next(n for n in zf.namelist() if n.endswith("Match3D Reborn.exe"))
-top = exe[: -len("Match3D Reborn.exe")]          # folder inside the ZIP, maybe ""
-os.makedirs(dest, exist_ok=True)
-for info in zf.infolist():
-    if not info.filename.startswith(top) or info.filename == top:
-        continue
-    rel = info.filename[len(top):]
-    target = os.path.realpath(os.path.join(dest, rel))
-    if not target.startswith(os.path.realpath(dest) + os.sep):
-        continue                                   # skip unsafe paths
-    if info.is_dir():
-        os.makedirs(target, exist_ok=True)
-    else:
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with zf.open(info) as src, open(target, "wb") as out:
-            while chunk := src.read(1 << 20):
-                out.write(chunk)
-print(dest)
-EOF
+first_game_zip() {
+    local line
+    while IFS= read -r line; do
+        case "$line" in "zip "*) printf '%s\n' "${line#zip }"; return 0 ;; esac
+    done < <(find_game_zips)
+    return 0
 }
 
-# Helps the user get the game when it isn't next to the patcher.
+# download_game DEST: downloads the full game's ZIP from the developers'
+# server into Downloads and sets zip (get_game's). A stopped download goes
+# on where it stopped when the patcher runs again.
+download_game() {
+    local dest="$1" size="" url="" dl part rel hex got out
+    info "looking up the game's download link"
+    read -r size url < <(tool game-zip-url)
+    [ "${size:-0}" -gt 0 ] 2>/dev/null || die "can't reach the game's download server (downloads.match3d.top). Check the internet connection and run m3dr-patcher again."
+    dl="$(downloads_dir)"
+    mkdir -p "$dl" || die "can't create $dl"
+    # .../client/<release>/<id>/Match3D-Reborn-Client.zip
+    hex="${url%/*}" rel="${url%/*/*}"
+    hex="${hex##*/}" rel="${rel##*/}"
+    part="$dl/Match3D-Reborn-Client-$rel-$hex.zip.part"
+    zip="$dl/Match3D-Reborn-Client-$rel.zip"
+    got="$(file_size "$part")"
+    out="$(tool free-space --need "$dl" $((size - got)) --need "$dest" $((size * 13 / 10)))" \
+        || die "not enough disk space: $out. Free up space (or put the game on another disk) and run m3dr-patcher again."
+    info "downloading the game ($(gb "$size")) from downloads.match3d.top into $dl"
+    [ "$got" -gt 0 ] && info "going on from $(gb "$got"), where the last download stopped"
+    info "this takes a while. If it stops, run m3dr-patcher again: it goes on from there."
+    download_resume "$url" "$part" "$size" \
+        || die "the download stopped. Run m3dr-patcher again: it goes on where it stopped."
+    mv -f "$part" "$zip" || die "couldn't rename $part"
+    ok "downloaded $zip"
+}
+
+# The user would rather get the game some other way: wait for its ZIP in
+# Downloads, or for a folder typed in. Sets zip or GAME_DIR (get_game's).
+wait_for_game() {
+    { [ "$ASSUME_YES" = 1 ] || [ ! -r /dev/tty ]; } && die "Match3D Reborn not found. Run m3dr-patcher again to download it, or give the game's folder: m3dr-patcher --game-dir FOLDER"
+    say ""
+    say "  Waiting: the patcher goes on by itself once the game's ZIP is in your"
+    say "  Downloads folder. If the game is already unpacked, type the folder that"
+    say "  contains \"$GAME_EXE\" and press Enter. q and Enter quits."
+    local t folder
+    while :; do
+        folder="" t=$SECONDS
+        # Typed text stays in the terminal's line buffer until Enter, so
+        # the 2-second timeout doesn't lose it. A ZIP only shows up once
+        # it's complete: browsers download under another name.
+        if read -r -t 2 folder </dev/tty; then
+            # File managers paste dragged paths in single quotes.
+            folder="$(printf '%s' "$folder" | sed -e 's/[[:space:]]*$//' -e "s/^'\\(.*\\)'\$/\\1/")"
+            case "$folder" in
+                q | Q) exit 1 ;;
+                "") ;;
+                *) folder="${folder/#\~/$HOME}"
+                   if is_game_dir "$folder"; then GAME_DIR="$(cd "$folder" && pwd -P)"; return 0
+                   elif is_launcher_dir "$folder"; then warn "$folder $LAUNCHER_ONLY"
+                   else warn "\"$GAME_EXE\" isn't in $folder"; fi ;;
+            esac
+        else
+            [ $((SECONDS - t)) -ge 1 ] || sleep 2   # no terminal input: don't spin
+        fi
+        zip="$(first_game_zip)"
+        [ -n "$zip" ] && { ok "found $zip"; return 0; }
+    done
+}
+
+# install_game DEST [ZIP]: unpacks the game's ZIP into DEST (a new or empty
+# folder, or one with only the launcher in it), downloading it first when no
+# ZIP is given.
+install_game() {
+    local dest="$1" zip="${2:-}" out
+    [ -n "$zip" ] || download_game "$dest"
+    info "unpacking the game into $dest (this takes a few minutes)..."
+    out="$(tool unpack-game --zip "$zip" --dest "$dest" --progress)" || die "$out"
+    ok "unpacked the game into $dest"
+    offer_delete_zip "$zip"
+}
+
+# A Lutris entry whose game folder has only the launcher (patcher 1.2.1 and
+# older installed the website's ZIP as it was): puts the game into that folder.
+fill_game_dir() {  # fill_game_dir DIR
+    local zip
+    step "Getting Match3D Reborn"
+    info "$1 $LAUNCHER_ONLY: the website's \"Download for Windows\" ZIP holds nothing else now"
+    zip="$(first_game_zip)"
+    if [ -n "$zip" ]; then ok "found the game's ZIP: $zip"
+    elif [ "$OFFLINE" = 1 ]; then warn "the game can't be downloaded with --offline"; return 0
+    elif ! ask "  Download the game into that folder now (about 9 GB; about 20 GB of free disk space needed)?" y; then
+        warn "left as it is: the game can't start without its files"; return 0
+    fi
+    install_game "$1" "$zip"
+}
+
+# After unpacking: the ZIP in Downloads isn't needed any more.
+offer_delete_zip() {
+    case "$1" in "$(downloads_dir)"/* | "$HOME/Downloads"/*) ;; *) return 0 ;; esac
+    ask "  Delete the ZIP ($(basename "$1"), $(gb "$(file_size "$1")"))? The game is unpacked now, so it isn't needed any more." y \
+        && rm -f "$1" && ok "deleted $1"
+    return 0
+}
+
+# Gets the game when it isn't next to the patcher: the full game's ZIP from
+# Downloads, a download from the developers' server, or a folder typed in.
 get_game() {
     step "Getting Match3D Reborn"
-    say "  The patcher needs the Windows client of Match3D Reborn. On the developer's"
-    say "  website, click \"Download for Windows\" (a ZIP): $B$SITE$N"
-    say "  You don't need to extract it; the patcher does that."
-    local zips zip dest folder
-    zips="$(find_game_zips)"
-    if [ -z "$zips" ]; then
-        if have xdg-open && ask "  Open the website in your browser now?" y; then
-            xdg-open "$SITE" >/dev/null 2>&1 &
-        fi
-        { [ "$ASSUME_YES" = 1 ] || [ ! -r /dev/tty ]; } && die "Match3D Reborn not found. Download it from $SITE, then run: m3dr-patcher --game-dir FOLDER"
-        say ""
-        say "  Waiting for the download: the patcher goes on by itself once the ZIP is in"
-        say "  your Downloads folder. If you already extracted the game, type the folder"
-        say "  that contains \"$GAME_EXE\" and press Enter. q and Enter quits."
-        local t
-        while [ -z "$zips" ]; do
-            folder="" t=$SECONDS
-            # Typed text stays in the terminal's line buffer until Enter, so
-            # the 2-second timeout doesn't lose it. A ZIP only shows up once
-            # it's complete: browsers download under another name.
-            if read -r -t 2 folder </dev/tty; then
-                # File managers paste dragged paths in single quotes.
-                folder="$(printf '%s' "$folder" | sed -e 's/[[:space:]]*$//' -e "s/^'\\(.*\\)'\$/\\1/")"
-                case "$folder" in
-                    q | Q) exit 1 ;;
-                    "") ;;
-                    *) folder="${folder/#\~/$HOME}"
-                       if is_game_dir "$folder"; then GAME_DIR="$(cd "$folder" && pwd -P)"; break
-                       else warn "\"$GAME_EXE\" isn't in $folder"; fi ;;
-                esac
-            else
-                [ $((SECONDS - t)) -ge 1 ] || sleep 2   # no terminal input: don't spin
-            fi
-            zips="$(find_game_zips)"
-        done
+    tool find-game -h >/dev/null 2>&1 \
+        || die "the patch downloaded before is too old for this m3dr-patcher. Run it once without --offline."
+    [ -n "$LAUNCHER_DIR" ] && info "$LAUNCHER_DIR $LAUNCHER_ONLY"
+    local zip="" dest line
+    while IFS= read -r line; do
+        case "$line" in
+            "zip "*) [ -n "$zip" ] || zip="${line#zip }" ;;
+            "launcher-zip "*) info "${line#launcher-zip } is only the game's launcher, not the game" ;;
+        esac
+    done < <(find_game_zips)
+    if [ -n "$zip" ]; then
+        ok "found the game's ZIP: $zip"
+    else
+        say "  The patcher needs the Windows version of Match3D Reborn. The website's"
+        say "  \"Download for Windows\" ZIP holds only the game's launcher now, so the"
+        say "  patcher downloads the whole game from the developers' server (about 9 GB;"
+        say "  with the unpacked game, about 20 GB of free disk space is needed)."
+        [ "$OFFLINE" = 1 ] && die "the game isn't here and --offline was given. Run m3dr-patcher without --offline to download it, or give its folder with --game-dir FOLDER."
+        ask "  Download the game now?" y || wait_for_game
     fi
     if [ -z "$GAME_DIR" ]; then
-        zip="$(printf '%s\n' "$zips" | head -1)"
-        ok "found $zip"
-        dest="$(input "  Extract it to which folder?" "$HOME/Games/Match3D-Reborn")"
-        dest="${dest/#\~/$HOME}"
-        if is_game_dir "$dest"; then
-            ok "$dest already has the game; using it"
-        else
-            info "extracting (this takes a minute)..."
-            extract_game_zip "$zip" "$dest" >/dev/null || die "couldn't extract $zip"
-        fi
+        # A folder with only the launcher in it takes the game too (unpack-game
+        # checks that nothing else is in it).
+        while :; do
+            dest="$(input "  Put the game in which folder?" "${LAUNCHER_DIR:-$HOME/Games/Match3D-Reborn}")"
+            dest="${dest/#\~/$HOME}"
+            if is_game_dir "$dest" || is_launcher_dir "$dest" || [ ! -d "$dest" ] || [ -z "$(ls -A "$dest" 2>/dev/null)" ]; then break; fi
+            { [ "$ASSUME_YES" = 1 ] || [ ! -r /dev/tty ]; } && die "$dest isn't empty, so the game can't go there. Rename or move that folder, or run m3dr-patcher in a terminal to choose another one."
+            warn "$dest isn't empty; choose a new or empty folder"
+        done
+        if is_game_dir "$dest"; then ok "$dest already has the game; using it"
+        else install_game "$dest" "$zip"; fi
         GAME_DIR="$(cd "$dest" && pwd -P)"
     fi
     is_game_dir "$GAME_DIR" || die "\"$GAME_EXE\" isn't in $GAME_DIR"
@@ -546,6 +646,41 @@ get_game() {
         info "copied the patcher to $GAME_DIR/m3dr-patcher for later checks"
     fi
     ok "Match3D Reborn is in $GAME_DIR"
+}
+
+# ------------------------------------------------------ the update server --
+#
+# Installs from before December 2026 (game 303) get their updates from the
+# developers' old update server, which has no new versions. The developers'
+# fix (an update tool linked in the game's chat) changes two values in the
+# game's Data/projectchat.client.json; the launcher then updates the game by
+# itself. The patcher makes the same change, with a backup, when the player
+# says yes, and only while the game is closed.
+
+check_update_channel() {  # check_update_channel GAME_DIR
+    local out
+    out="$(tool update-channel --game-dir "$1" 2>/dev/null)" || return 0
+    case "$out" in
+        current) ok "the game gets its updates from the current update server" ;;
+        "old "*) bad "the game can't update: it still uses the old update server (game 303). Run \"m3dr-patcher update\" to switch it" ;;
+    esac
+}
+
+switch_update_channel() {  # switch_update_channel GAME_DIR
+    local out
+    out="$(tool update-channel --game-dir "$1" 2>/dev/null)" || return 0
+    case "$out" in "old "*) ;; *) return 0 ;; esac
+    step "Switching the game to the current update server"
+    info "The game in $1 still gets its updates from the old update server, so it"
+    info "stays on an old version (303). The developers' fix changes two lines in"
+    info "Data/projectchat.client.json; the launcher then updates the game by itself."
+    if ! ask "  Make that change now? (the patcher keeps a copy of the old file)" y; then
+        warn "left as it is: the game stays on its old version"
+        return 0
+    fi
+    out="$(tool update-channel --game-dir "$1" --switch)" || { bad "couldn't switch: $out"; return 0; }
+    ok "switched; the old file is saved as ${out#switched }"
+    info "start the game: the launcher downloads the newest version first"
 }
 
 # ------------------------------------------------------------------ Lutris --
@@ -1189,6 +1324,12 @@ check_entry() {  # check_entry INDEX
                  --runtime-dir "$LUTRIS_RUNTIME" --route "$([ "$route" = legacy ] && echo legacy || echo new)")
     check_wine_bin "$(entry_wine "$i")"
     [ -n "$pfx" ] && check_prefix "$pfx" "${exe:+$(dirname "$exe")}" "$route"
+    if [ -n "$exe" ] && is_launcher_dir "$(dirname "$exe")"; then
+        bad "$(dirname "$exe") $LAUNCHER_ONLY. Run \"m3dr-patcher update\": it downloads the game into that folder"
+    elif [ -n "$exe" ]; then
+        check_update_channel "$(dirname "$exe")"
+    fi
+    return 0
 }
 
 summary() {
@@ -1310,6 +1451,7 @@ install_new() {
     fi
     prepare_prefix " with --prefix"
     apply_patches "$wine" "$PREFIX"
+    switch_update_channel "$GAME_DIR"
     step "Adding Match3D Reborn to Lutris"
     wait_lutris_closed "so it picks up the new game"
     tool lutris-add --db "$LUTRIS_DB" --games "$LUTRIS_GAMES" --game-dir "$GAME_DIR" --prefix "$PREFIX" \
@@ -1391,6 +1533,7 @@ cmd_update() {
         pfx="$(entry_field "$i" prefix)" exe="$(entry_field "$i" exe)" route="$(entry_route "$i")"
         [ -n "$exe" ] && GAME_DIR="$(dirname "$exe")"  # drive letter for this entry's folder
         step "Updating \"$(entry_field "$i" name)\" (id $(entry_field "$i" id))"
+        [ -n "$exe" ] && is_launcher_dir "$GAME_DIR" && fill_game_dir "$GAME_DIR"
         [ -n "$pfx" ] || { bad "the entry has no Wine prefix"; continue; }
         case "$route" in
             new | same)
@@ -1399,6 +1542,7 @@ cmd_update() {
                 set_entry "$i" ;;
             *) migrate_entry "$i" "$route" ;;
         esac
+        [ -n "$exe" ] && switch_update_channel "$(dirname "$exe")"
     done
     PROBLEMS=0 WARNINGS=0
     cmd_check

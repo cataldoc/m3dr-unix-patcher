@@ -4,7 +4,8 @@ Match3D Reborn is a Windows game: a .NET 10 launcher (`Match3D Reborn.exe`) that
 starts a Unity game whose code lives in `Match3D.Native.dll` (IL2CPP) and `GameAssembly.dll`. On
 Linux it runs under Wine, but out of the box five things go wrong, and Wine holds more of the
 game's DLLs in memory than it needs to. On a Mac with 8 GB the game also needs more memory than
-there is. This page explains each one and what the patch does about it.
+there is. This page explains each one and what the patch does about it. Sections 8 and 9 are
+about getting the game itself and keeping it updating.
 
 ## 1. The game freezes at startup on current Wine and Proton
 
@@ -282,6 +283,75 @@ reads the environment variable `REBORN_TEXTURE_LIMIT`: `0` full size (the defaul
 
 Since patch 1.2.0.
 
+## 8. Getting the game
+
+Since 2026-12-14 the website's **Download for Windows**
+(`.../launcher/<id>/Match3D-Reborn-Launcher-Directo.zip`, 0.9 MB) holds only `Match3D Reborn.exe`
+and `Match3D Reborn.dll`: the launcher, meant for players on an old version to copy into their
+game folder. Patcher 1.2.1 and older took any ZIP with `Match3D Reborn.exe` in it for the game.
+A folder with only those two files can't start: "You must install .NET to run this application.
+.NET location: Not found". With the launcher's .NET runtime files next to them, the launcher
+starts and stops with "Action needed: Choose the game folder or original ZIP"
+(`M3D-MISSING-80070003`).
+
+The full game is `Match3D-Reborn-Client.zip` (8.7 GB, 9405 files, 10.9 GB unpacked: the launcher
+and its .NET runtime at the top, the game under `Data/`). Its link
+(`https://downloads.match3d.top/match3d-downloads/client/<release>/<id>/Match3D-Reborn-Client.zip`)
+is in the newer launchers, not on the website.
+
+**What the patcher does** *(not released yet)*:
+
+- A game folder needs `Match3D Reborn.exe` and a `Data` folder, and a game ZIP needs both too
+  (`m3dr_tool.py find-game`). The patcher tells the player when a ZIP or folder has only the
+  launcher.
+- Without a game, it asks, then finds the newest link (`game-zip-url`). It reads the
+  `classic-v2` update manifest, downloads the `Match3D Reborn.dll` it lists, checks that file's
+  SHA-256 against the manifest, and takes the first `.../client/<n>/<16 hex>/Match3D-Reborn-Client.zip`
+  link in its UTF-16 strings. If that fails, it uses the link that was current when the patch
+  was made (`GAME_ZIP_URL`). The server refuses Python's default User-Agent (403), so the helper
+  uses curl or wget, or urllib with its own User-Agent.
+- It checks the free space first: the ZIP's size (from the server) in Downloads and 1.3 times
+  that for the game folder.
+- It downloads into `~/Downloads/Match3D-Reborn-Client-<release>-<id>.zip.part`, with
+  `curl -C -`, so a stopped download goes on where it stopped. It tries 6 times, and the next
+  run goes on too. When the size matches, it renames the file to
+  `Match3D-Reborn-Client-<release>.zip`. The Mac patcher runs curl under `caffeinate -i`.
+- `unpack-game` unpacks into `<folder>.m3dr-unpacking` next to the target, so a stopped unpack
+  never looks like a game folder. Python's `zipfile` checks each file's CRC-32. A damaged ZIP
+  stops the unpack, and the patcher removes the half-unpacked folder and says to download again.
+  When everything is unpacked, it renames the folder into place. The target must be new, empty,
+  or hold only the launcher (plus the patcher, `.DS_Store` or the launcher's `.local` folder):
+  then the game's files replace the launcher's.
+- After unpacking, it offers to delete the ZIP when it's in Downloads.
+- An existing Lutris entry (Mac: setup) whose folder has only the launcher fails `check`.
+  `update` downloads the game into that folder, so the entry keeps working.
+- `M3DR_GAME_ZIP_URL` replaces the link for tests. A local server must answer `HEAD` with
+  `Content-Length` and support byte ranges (`python3 -m http.server` doesn't).
+
+## 9. Games stuck on version 303
+
+The launcher reads where it gets updates from `Data/projectchat.client.json`: `update.manifestUrl`
+and `update.publicKeySpki`, the key that the update manifest is signed with. Installs from before
+December 2026 point at `.../match3d-downloads/updates/current/manifest.json` (or the same path on
+`downloads.match3d.space` or `reborn.match3d.space`) with key `MFkw...LpA==`. That server stopped
+at version 303. Current installs point at `.../match3d-downloads/classic-v2/manifest.json` with key
+`MFkw...uDQ==`.
+
+The developers' own fix is an update tool linked in the game's chat. It doesn't start under Wine.
+It changes those two values and puts in a newer launcher, which the launcher would download by
+itself anyway. Players have made the same two changes by hand, and the game then updated itself.
+
+**What the patcher does** *(not released yet)*:
+
+- `check` reports a game on the old server (`m3dr_tool.py update-channel`).
+- `update`, and `install` for an existing folder, ask, then make the same change.
+- It changes the file only if both values are exactly the old ones. Only the two quoted strings
+  change, byte for byte: the BOM, line endings and indentation stay the same.
+- It keeps a copy as `projectchat.client.json.before-m3dr-update-channel` and writes the new file
+  by renaming.
+- This happens after the prefix has been checked as free, so the game isn't running.
+- This is the only change the patcher makes in the game folder, apart from putting the game there.
+
 ## What the patcher writes where
 
 | What | Where |
@@ -292,6 +362,8 @@ Since patch 1.2.0.
 | Wine prefix | `~/Games/match3d-reborn-prefix/` by default; `rebornmf.dll` in its `system32` (and `ncrypt.dll` on Wine 8.3), registry keys, a drive letter, and `m3dr-patch.json` (patch and Wine version) |
 | Page-aligned copies of the game's big DLLs | `<prefix>/drive_c/ProgramData/m3dr-dll-cache/`, made when the game first loads them (section 6) |
 | Patch files and TV helper | `~/.local/share/m3dr-linux-patcher/` |
+| The game, when the patcher downloads it *(not released yet)* | the ZIP in `~/Downloads` (deleted after unpacking if you say yes), the game in `~/Games/Match3D-Reborn` by default |
+| A game stuck on version 303 *(not released yet)* | `<game folder>/Data/projectchat.client.json`, after asking, with a copy as `projectchat.client.json.before-m3dr-update-channel` (section 9) |
 
 `<Lutris data>` is `~/.local/share/lutris` (Flatpak: `~/.var/app/net.lutris.Lutris/data/lutris`).
 `<Lutris config>` is `~/.config/lutris` when that exists, otherwise `<Lutris data>`. The patcher

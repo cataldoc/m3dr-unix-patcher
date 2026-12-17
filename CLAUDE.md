@@ -23,7 +23,12 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
 - `tools/m3dr_tool.py`: its helper (Python standard library; PyYAML if present). Subcommands:
   `lutris-paths`, `lutris-find`, `lutris-add`, `lutris-remove`, `lutris-check`, `lutris-set`
   (updates an existing entry's config), `runtime`, `reg-file`, `tv-handlers` (reads the prefix's
-  registry), `log-summary`, `vercmp`. Run `python3 tools/m3dr_tool.py -h`.
+  registry), `log-summary`, `vercmp`, and for getting the game (both patchers; it runs after
+  `get_patch`): `find-game` (full game or launcher-only ZIPs and folders), `game-zip-url` (the
+  full game's link, from the newest launcher on the update server), `free-space`, `unpack-game`,
+  and `update-channel` (moves a game stuck on version 303 to the current update server). Run
+  `python3 tools/m3dr_tool.py -h`. [docs/how-it-works.md](docs/how-it-works.md) sections 8 and 9
+  explain the last five.
 - `tools/build.sh`: builds `ntdll.dll` and `mmdevapi.dll` from the Wine source (downloaded into
   `cache/`, which is git-ignored), `rebornmf.dll` and `ncrypt.dll` with MinGW, and packs
   `dist/m3dr-linux-patch.tar.gz` (what the patcher downloads from the latest release). The packed
@@ -147,6 +152,13 @@ stand-ins first in `PATH`: `sudo`/`su` that only print, `ldconfig` that prints t
 list. `M3DR_TEST_SYSROOT` points the graphics-card and Vulkan-driver lookups (`/sys/class/drm`,
 `/sys/module/nvidia`, the `icd.d` folders, `/etc/os-release`) at a fake root folder.
 
+Getting the game can be tested without the 8.7 GB download: put a small stand-in ZIP (a
+`Match3D Reborn.exe` and a `Data/` folder) on a local server and set `M3DR_GAME_ZIP_URL` to its
+link, shaped like the real one (`.../client/<release>/<16 hex>/Match3D-Reborn-Client.zip`). The
+server must answer `HEAD` with `Content-Length` and support byte ranges (`python3 -m http.server`
+does neither), and can drop connections to test resuming. Use a scratch `HOME`: the patchers
+download into `~/Downloads` and unpack into `~/Games`.
+
 The Mac patcher has a Linux test mode: `M3DR_TEST_LINUX=1` skips the macOS checks and
 `--wine-dir` takes a Linux Wine 11.23 instead of downloading the Mac build. Use a scratch `HOME`:
 
@@ -181,6 +193,8 @@ use a `PATH` without `ffmpeg` in it.
 | The mmdevapi change (`src/mmdevapi/`) | nothing else (as for ntdll). `check` in the Mac patcher recognises a patched `mmdevapi.dll` by its trace text `new default: `; keep that string. To test on Linux, give a test build a fake device list (default index, hidden device) and run a program that registers an `IMMNotificationClient`; Wine loads builtin DLLs from its own folder, so swap the DLL in a full copy of the runner (symlinked copies resolve back to the original) |
 | The Mac's private Python (`MAC_PY_*` in `macos/m3dr-patcher-macos`) | both archives' SHA-256 from the python-build-standalone release's `SHA256SUMS`, the version in `docs/macos.md` (sources) |
 | The Mac's private ffmpeg (`MAC_FF_*`) | both ZIPs' SHA-256 (the `.sha256` next to each on ffmpeg.martin-riedl.de), the version in `macos/README.md` and in the window texts (`show_plan`) |
+| The update server's links or keys (`CHANNEL_*`, `OLD_CHANNEL_*` in `tools/m3dr_tool.py`) | [docs/how-it-works.md](docs/how-it-works.md) section 9 |
+| The full game's link known at release (`GAME_ZIP_URL`) | nothing else; `game-zip-url` reads the newest link from the launcher first. Update it when the developers publish a new full game ZIP, so a patcher whose lookup fails still gets a working link |
 | Anything users download | `PATCHER_VERSION` in `m3dr-patcher` (the release tag must be `v` + that); `PATCHER_VERSION` in `macos/m3dr-patcher-macos` when the Mac script changes. A release for a Mac-only change still needs `m3dr-patcher`'s version raised, since CI checks the tag against it. Installed patchers update themselves only to a higher `PATCHER_VERSION`, so a release whose script changed must raise it. Docs that describe an unreleased change say "isn't released yet" / "Not released yet": remove those notes in the release commit |
 
 ## When a game update breaks a fix
@@ -209,7 +223,11 @@ use a `PATH` without `ffmpeg` in it.
 - **Privacy.** Never commit logs, reports, captures, user names, account data or personal paths
   (`/home/<name>/...`). Use `~` or placeholders in docs. `m3dr-patcher report` output belongs to
   the user, not the repo.
-- The patch changes game code **in memory only**. Never modify files in the game folder.
+- The patch changes game code **in memory only**. Never modify files in the game folder. One
+  exception: a game stuck on version 303 gets the developers' own fix, two values in
+  `Data/projectchat.client.json` (`update-channel`), only after the player says yes, with a copy
+  of the old file, by renaming, while the game is closed. Putting the game into an empty or
+  launcher-only folder (`unpack-game`) isn't a change to the game.
 - Every memory patch checks the exact bytes first and does nothing if they don't match. Keep it
   that way.
 - Replace files in a prefix only while nothing runs in it (`wait_prefix_free`), and replace them

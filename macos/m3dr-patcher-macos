@@ -274,13 +274,16 @@ Usage: bash m3dr-patcher-macos [command] [options]
 Commands:
   (none)      install if Match3D Reborn isn't set up yet, otherwise check it
               (in Mac windows: a menu with check, start, report and remove)
-  install     set everything up: Wine 11.23 with the patched ntdll.dll and
+  install     set everything up: the game (downloaded when it isn't on this
+              Mac yet), Wine 11.23 with the patched ntdll.dll and
               mmdevapi.dll, DXVK-macOS, the Wine prefix, the patches, the apps
               "$APP_NAME" and "$SETUP_APP_NAME" in ~/Applications
   run         start the game (same as opening the app)
   check       check the setup and whether the current game build still matches
               the patches (nothing is changed)
-  update      download the newest patch and apply it, then check
+  update      download the newest patch and apply it, then check (asks
+              before moving a game stuck on version 303 to the current update
+              server)
   renderer [NAME]
               show or change how the game draws: dxvk (default; Direct3D 11
               through Vulkan/MoltenVK), wined3d (Wine's own, OpenGL) or
@@ -306,7 +309,7 @@ Options:
 Each run first updates m3dr-patcher-macos itself when a newer release is out
 (M3DR_NO_SELF_UPDATE=1 turns that off).
 
-Game download: $SITE    Bugs: $ISSUES
+Game: $SITE    Bugs: $ISSUES
 EOF
 }
 
@@ -329,6 +332,29 @@ fetch() {
 sha256() {
     if have shasum; then shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
     else sha256sum "$1" 2>/dev/null | cut -d' ' -f1; fi
+}
+
+file_size() {
+    if is_mac; then stat -f %z "$1" 2>/dev/null || echo 0
+    else stat -c %s "$1" 2>/dev/null || echo 0; fi
+}
+gb() { awk -v n="$1" 'BEGIN { printf "%.1f GB", n / 1e9 }'; }
+
+# download_resume URL FILE SIZE: downloads a big file into FILE, going on
+# from where an earlier try stopped, and tries again when the connection
+# drops. The Mac doesn't go to sleep meanwhile.
+download_resume() {
+    local url="$1" out="$2" size="$3" try got bar="-sS" keep=()
+    [ -t 2 ] && bar="--progress-bar"
+    is_mac && have caffeinate && keep=(caffeinate -i)
+    for try in 1 2 3 4 5 6; do
+        got="$(file_size "$out")"
+        [ "$got" -eq "$size" ] && return 0
+        [ "$got" -gt "$size" ] && { rm -f "$out"; got=0; }
+        [ "$try" = 1 ] || { info "the download stopped at $(gb "$got"); going on in 10 seconds (try $try of 6)"; sleep 10; }
+        ${keep[@]+"${keep[@]}"} curl -fL -A m3dr-patcher --connect-timeout 15 -C - "$bar" -o "$out" "$url"
+    done
+    [ "$(file_size "$out")" -eq "$size" ]
 }
 
 # A version like 1.2.0 as one number (1002000), 0 if it isn't one.
@@ -726,94 +752,50 @@ get_patch() {
 
 # ---------------------------------------------------------------- the game --
 
-is_game_dir() { [ -f "$1/$GAME_EXE" ]; }
+# A game folder has the launcher and its Data folder. Since December 2026 the
+# website's "Download for Windows" ZIP holds only the launcher (for updating an
+# old install); the full game is a separate download.
+is_game_dir() { [ -f "$1/$GAME_EXE" ] && [ -d "$1/Data" ]; }
+is_launcher_dir() { [ -f "$1/$GAME_EXE" ] && [ ! -d "$1/Data" ]; }
+LAUNCHER_ONLY="has only the game's launcher, not the game itself (its Data folder is missing)"
+LAUNCHER_DIR=""
 
 find_game_dir() {
     if [ -n "$GAME_DIR" ]; then
         GAME_DIR="${GAME_DIR/#\~/$HOME}"
+        if is_launcher_dir "$GAME_DIR"; then  # install puts the game into it
+            LAUNCHER_DIR="$(cd "$GAME_DIR" && pwd -P)" GAME_DIR=""
+            return 1
+        fi
         is_game_dir "$GAME_DIR" || die "\"$GAME_EXE\" isn't in $GAME_DIR"
         GAME_DIR="$(cd "$GAME_DIR" && pwd -P)"; return 0
     fi
     local d
     for d in "$SELF_DIR" "$PWD" "$(conf GAME_DIR)" "$DEFAULT_GAME_DIR"; do
-        [ -n "$d" ] && is_game_dir "$d" && { GAME_DIR="$(cd "$d" && pwd -P)"; return 0; }
+        [ -n "$d" ] || continue
+        is_game_dir "$d" && { GAME_DIR="$(cd "$d" && pwd -P)"; return 0; }
+        is_launcher_dir "$d" && LAUNCHER_DIR="$d"
     done
     return 1
 }
 
-# Lists, one per line, ZIP files with the game ("zip PATH") and folders that
-# hold it ("dir PATH"; Safari unpacks ZIPs by itself): ZIPs in Downloads, the
-# current folder and this script's folder; game folders only in Downloads.
-# Other folders in ~ aren't searched: macOS would ask permission for each.
+# Lists, one per line, the full game's ZIPs ("zip PATH") and folders ("dir
+# PATH"; Safari unpacks ZIPs by itself), and the launcher alone
+# ("launcher-zip PATH", "launcher-dir PATH"): ZIPs in Downloads, the current
+# folder and this script's folder; folders only in Downloads. Other folders in
+# ~ aren't searched: macOS would ask permission for each.
 find_game_downloads() {
-    "$PY" - "$HOME/Downloads" "$PWD" "$SELF_DIR" <<'EOF'
-import os, sys, zipfile
-EXE = "Match3D Reborn.exe"
-seen = set()
-
-
-def listdir(d):
-    try:
-        return sorted(os.listdir(d))
-    except OSError:
-        return []
-
-
-for i, d in enumerate(sys.argv[1:]):
-    for name in listdir(d):
-        path = os.path.realpath(os.path.join(d, name))
-        if path in seen:
-            continue
-        seen.add(path)
-        if name.lower().endswith(".zip") and os.path.isfile(path):
-            try:
-                if any(n.endswith(EXE) for n in zipfile.ZipFile(path).namelist()):
-                    print("zip " + path)
-            except (OSError, zipfile.BadZipFile):
-                pass
-        elif i == 0 and os.path.isdir(path):
-            subs = [path] + [os.path.join(path, s) for s in listdir(path) if os.path.isdir(os.path.join(path, s))]
-            for sub in subs:
-                if os.path.isfile(os.path.join(sub, EXE)):
-                    print("dir " + sub)
-                    break
-EOF
+    tool find-game --folders-in "$HOME/Downloads" "$HOME/Downloads" "$PWD" "$SELF_DIR" 2>/dev/null
 }
 
-extract_game_zip() {  # extract_game_zip ZIP DEST
-    "$PY" - "$1" "$2" <<'EOF'
-import os, sys, zipfile
-zf, dest = zipfile.ZipFile(sys.argv[1]), sys.argv[2]
-exe = next(n for n in zf.namelist() if n.endswith("Match3D Reborn.exe"))
-top = exe[: -len("Match3D Reborn.exe")]          # folder inside the ZIP, maybe ""
-os.makedirs(dest, exist_ok=True)
-for info in zf.infolist():
-    if not info.filename.startswith(top) or info.filename == top:
-        continue
-    rel = info.filename[len(top):]
-    target = os.path.realpath(os.path.join(dest, rel))
-    if not target.startswith(os.path.realpath(dest) + os.sep):
-        continue                                   # skip unsafe paths
-    if info.is_dir():
-        os.makedirs(target, exist_ok=True)
-    else:
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with zf.open(info) as src, open(target, "wb") as out:
-            while True:
-                chunk = src.read(1 << 20)
-                if not chunk:
-                    break
-                out.write(chunk)
-EOF
-}
-
-# Helps the user get the game when it isn't found.
-# Prints what find_game_downloads found first, once it's complete: a ZIP is
-# complete when it opens (browsers download under another name), a folder
-# (Safari unpacks ZIPs) when its file count stays the same for 2 seconds.
+# Prints the first full game find_game_downloads found, once it's complete: a
+# ZIP is complete when it opens (browsers download under another name), a
+# folder (Safari unpacks ZIPs) when its file count stays the same for 2 seconds.
 game_download_ready() {
-    local found n1 n2
-    found="$(find_game_downloads | head -1)"
+    local found="" line n1 n2
+    while IFS= read -r line; do
+        case "$line" in "zip "* | "dir "*) found="$line"; break ;; esac
+    done < <(find_game_downloads)
     case "$found" in
         "dir "*)
             n1="$(find "${found#dir }" -type f 2>/dev/null | wc -l)"; sleep 2
@@ -827,113 +809,181 @@ game_download_ready() {
 # Mac windows: the user picks the game's ZIP, or Match3D Reborn.exe in its
 # folder. Sets found (get_game's) like find_game_downloads' lines.
 gui_pick_game() {
-    local p
+    local p kind=""
     p="$(gui_choose_file "Choose the game's ZIP file, or “${GAME_EXE}” in the game's folder:")"
     [ -n "$p" ] || return 1
     case "$p" in
         *"/$GAME_EXE")
             p="$(dirname "$p")"
-            is_game_dir "$p" && { found="dir $p"; return 0; } ;;
+            is_game_dir "$p" && { found="dir $p"; return 0; }
+            is_launcher_dir "$p" && kind=launcher ;;
         *.zip | *.ZIP)
-            "$PY" -c 'import sys, zipfile
-sys.exit(not any(n.endswith("Match3D Reborn.exe") for n in zipfile.ZipFile(sys.argv[1]).namelist()))' "$p" 2>/dev/null \
-                && { found="zip $p"; return 0; } ;;
+            case "$(tool find-game "$p" 2>/dev/null)" in
+                "zip "*) found="zip $p"; return 0 ;;
+                "launcher-zip "*) kind=launcher ;;
+            esac ;;
     esac
-    gui_dialog caution OK "That isn't Match3D Reborn: choose the ZIP from the game's website, or “${GAME_EXE}” in an unpacked game folder." OK >/dev/null
+    if [ "$kind" = launcher ]; then
+        gui_dialog caution OK "That's only the game's launcher, not the game itself. Choose the full game (Match3D-Reborn-Client.zip, about 9 GB), or let the setup download it." OK >/dev/null
+    else
+        gui_dialog caution OK "That isn't Match3D Reborn: choose the game's ZIP (Match3D-Reborn-Client.zip), or “${GAME_EXE}” in an unpacked game folder." OK >/dev/null
+    fi
     return 1
 }
 
-# Mac windows: open the website, then wait in a window that closes by itself
-# once the download is complete. Fails if windows can't be shown.
+# Mac windows: download the game, or choose it. Sets found (get_game's) to
+# "download" or like find_game_downloads' lines. Fails if windows can't be
+# shown.
 gui_find_game() {
-    local ans wait_msg
-    ans="$(gui_dialog note "Open the website" "Next, download the game: Match3D Reborn for Windows (there is no Mac version).
-
-On the game's website, click “Download for Windows”. Don't unpack the ZIP: the setup finds it in Downloads and does the rest. If macOS asks for access to your Downloads folder, click Allow." "Quit" "I have it already…" "Open the website")" || return 1
-    case "$ans" in
-        "Open the website") is_mac && open "$SITE" >/dev/null 2>&1 ;;
-        "I have it already…") gui_pick_game && return 0 ;;
-        *) quit_setup ;;
-    esac
-    wait_msg="Waiting for the download…
-
-Click “Download for Windows” on the game's website ($SITE). This window closes by itself once the download has finished."
-    gui_bg note "Choose it myself…" "$wait_msg" "Quit" "Choose it myself…"
+    local ans
     while :; do
-        found="$(game_download_ready)"
-        [ -n "$found" ] && { gui_done; return 0; }
-        if gui_bg_answer; then
-            ans="$GUI_BG_ANSWER"
-            case "$ans" in
-                "Quit") quit_setup ;;
-                "Choose it myself…") gui_pick_game && return 0 ;;
-            esac
-            gui_bg note "Choose it myself…" "$wait_msg" "Quit" "Choose it myself…"
-        fi
-        sleep 2
+        ans="$(gui_dialog note "Download" "Next, the game: Match3D Reborn for Windows (there is no Mac version).
+
+The setup downloads it from the developers' server: about 9 GB, so this takes a while. (The website's “Download for Windows” ZIP holds only the game's launcher now, not the game.)
+
+If you have the game already (its ZIP, or an unpacked game folder), click “I have it already…”." "Quit" "I have it already…" "Download")" || return 1
+        case "$ans" in
+            "Download") found=download; return 0 ;;
+            "I have it already…") gui_pick_game && return 0 ;;
+            *) quit_setup ;;
+        esac
     done
+}
+
+# In Terminal: wait for the game's ZIP in Downloads, or for a folder typed in.
+# Sets found (get_game's).
+wait_for_game() {
+    interactive || die "Match3D Reborn not found. Run the setup again to download it, or give the game's folder: bash m3dr-patcher-macos --game-dir FOLDER"
+    say ""
+    say "  Waiting: the patcher goes on by itself once the game's ZIP is in Downloads."
+    say "  If the game is already unpacked somewhere else, type (or drag in) the folder"
+    say "  that contains \"$GAME_EXE\" and press Enter. q and Enter quits."
+    local t folder
+    while [ -z "$found" ]; do
+        folder="" t=$SECONDS
+        # Typed text stays in the terminal's line buffer until Enter, so
+        # the 2-second timeout doesn't lose it.
+        if read -r -t 2 folder </dev/tty; then
+            # Drag and drop pastes the path with a trailing space and \-escapes.
+            folder="$(printf '%s' "$folder" | sed -e 's/[[:space:]]*$//' -e 's/\\\(.\)/\1/g')"
+            case "$folder" in
+                q | Q) exit 1 ;;
+                "") ;;
+                *) folder="${folder/#\~/$HOME}"
+                   if is_game_dir "$folder"; then found="dir $folder"
+                   elif is_launcher_dir "$folder"; then warn "$folder $LAUNCHER_ONLY"
+                   else warn "\"$GAME_EXE\" isn't in $folder"; fi ;;
+            esac
+        else
+            [ $((SECONDS - t)) -ge 1 ] || sleep 2   # no terminal input: don't spin
+        fi
+        [ -n "$found" ] || found="$(game_download_ready)"
+    done
+}
+
+# download_game DEST: downloads the full game's ZIP from the developers'
+# server into Downloads and sets zip (get_game's). A stopped download goes
+# on where it stopped when the setup runs again.
+download_game() {
+    local dest="$1" size="" url="" dl="$HOME/Downloads" part rel hex got out
+    info "looking up the game's download link"
+    read -r size url < <(tool game-zip-url)
+    [ "${size:-0}" -gt 0 ] 2>/dev/null || die "can't reach the game's download server (downloads.match3d.top). Check the internet connection and run the setup again."
+    mkdir -p "$dl" || die "can't create $dl"
+    # .../client/<release>/<id>/Match3D-Reborn-Client.zip
+    hex="${url%/*}" rel="${url%/*/*}"
+    hex="${hex##*/}" rel="${rel##*/}"
+    part="$dl/Match3D-Reborn-Client-$rel-$hex.zip.part"
+    zip="$dl/Match3D-Reborn-Client-$rel.zip"
+    got="$(file_size "$part")"
+    out="$(tool free-space --need "$dl" $((size - got)) --need "$dest" $((size * 13 / 10)))" \
+        || die "not enough disk space: $out. Free up space and run the setup again."
+    info "downloading the game ($(gb "$size")) from downloads.match3d.top into $(tildify "$dl")"
+    [ "$got" -gt 0 ] && info "going on from $(gb "$got"), where the last download stopped"
+    info "this takes a while. If it stops, run the setup again: it goes on from there."
+    gui_busy "Downloading Match3D Reborn ($(gb "$size"))… This takes a while; the setup goes on by itself afterwards. If the download stops, open the setup again: it goes on where it stopped."
+    download_resume "$url" "$part" "$size" \
+        || die "the download stopped. Run the setup again: it goes on where it stopped."
+    gui_done
+    mv -f "$part" "$zip" || die "couldn't rename $part"
+    ok "downloaded $zip"
+}
+
+# install_game DEST [ZIP]: unpacks the game's ZIP into DEST (a new or empty
+# folder, or one with only the launcher in it), downloading it first when no
+# ZIP is given.
+install_game() {
+    local dest="$1" zip="${2:-}" out
+    [ -n "$zip" ] || download_game "$dest"
+    info "unpacking the game into $dest (this takes a few minutes)..."
+    gui_busy "Unpacking the game into $(tildify "$dest")… This takes a few minutes."
+    out="$(tool unpack-game --zip "$zip" --dest "$dest" --progress)" || die "$out"
+    gui_done
+    ok "unpacked the game into $dest"
+    case "$zip" in
+        "$HOME/Downloads"/*)
+            ask "  Delete the downloaded ZIP ($(basename "$zip"), $(gb "$(file_size "$zip")"))? The game is unpacked now, so it isn't needed any more." y \
+                && rm -f "$zip" && ok "deleted $zip" ;;
+    esac
+    return 0
+}
+
+# The game folder has only the launcher (patcher 1.2.0 and older installed
+# the website's ZIP as it was): puts the game into that folder.
+fill_game_dir() {  # fill_game_dir DIR
+    local zip="" line
+    step "Getting Match3D Reborn"
+    info "$1 $LAUNCHER_ONLY: the website's \"Download for Windows\" ZIP holds nothing else now"
+    while IFS= read -r line; do
+        case "$line" in "zip "*) zip="${line#zip }"; break ;; esac
+    done < <(find_game_downloads)
+    if [ -n "$zip" ]; then ok "found the game's ZIP: $zip"
+    elif [ "$OFFLINE" = 1 ]; then warn "the game can't be downloaded with --offline"; return 0
+    elif ! ask "  The game's folder ($(tildify "$1")) has only the game's launcher, not the game itself. Download the game into it now? That's about 9 GB, and about 20 GB of free space is needed." y; then
+        warn "left as it is: the game can't start without its files"; return 0
+    fi
+    install_game "$1" "$zip"
 }
 
 get_game() {
     step "Getting Match3D Reborn"
-    say "  The patcher needs the Windows version of Match3D Reborn (there is no Mac"
-    say "  version). On the developer's website, click \"Download for Windows\" (a ZIP):"
-    say "    $B$SITE$N"
-    say "  You don't need to unpack it; the patcher does that. (macOS may ask whether"
-    say "  Terminal may read your Downloads folder: allow it.)"
-    local found="" kind path folder dest
-    found="$(find_game_downloads | head -1)"
-    if [ -z "$found" ] && [ "$GUI" = 1 ]; then
-        say ""
-        say "  Waiting for the download (see the window that opened)..."
-        gui_find_game || gui_failed
-    fi
+    tool find-game -h >/dev/null 2>&1 \
+        || die "the patch downloaded before is too old for this setup. Run it once without --offline."
+    [ -n "$LAUNCHER_DIR" ] && info "$LAUNCHER_DIR $LAUNCHER_ONLY"
+    local found="" line kind path dest
+    while IFS= read -r line; do
+        case "$line" in
+            "zip "* | "dir "*) [ -n "$found" ] || found="$line" ;;
+            "launcher-zip "* | "launcher-dir "*) info "${line#* } is only the game's launcher, not the game" ;;
+        esac
+    done < <(find_game_downloads)
     if [ -z "$found" ]; then
-        if is_mac && interactive && ask "  Open the website in your browser now?" y; then open "$SITE" >/dev/null 2>&1; fi
-        interactive || die "Match3D Reborn not found. Download it from $SITE, then run: bash m3dr-patcher-macos --game-dir FOLDER"
-        say ""
-        say "  Waiting for the download: the patcher goes on by itself once the ZIP is in"
-        say "  Downloads. If you already unpacked the game somewhere else, type (or drag in)"
-        say "  the folder that contains \"$GAME_EXE\" and press Enter. q and Enter quits."
-        local t
-        while [ -z "$found" ]; do
-            folder="" t=$SECONDS
-            # Typed text stays in the terminal's line buffer until Enter, so
-            # the 2-second timeout doesn't lose it.
-            if read -r -t 2 folder </dev/tty; then
-                # Drag and drop pastes the path with a trailing space and \-escapes.
-                folder="$(printf '%s' "$folder" | sed -e 's/[[:space:]]*$//' -e 's/\\\(.\)/\1/g')"
-                case "$folder" in
-                    q | Q) exit 1 ;;
-                    "") ;;
-                    *) folder="${folder/#\~/$HOME}"
-                       if is_game_dir "$folder"; then found="dir $folder"
-                       else warn "\"$GAME_EXE\" isn't in $folder"; fi ;;
-                esac
-            else
-                [ $((SECONDS - t)) -ge 1 ] || sleep 2   # no terminal input: don't spin
-            fi
-            [ -n "$found" ] || found="$(game_download_ready)"
-        done
+        say "  The setup needs the Windows version of Match3D Reborn (there is no Mac"
+        say "  version). The website's \"Download for Windows\" ZIP holds only the game's"
+        say "  launcher now, so the setup downloads the whole game from the developers'"
+        say "  server (about 9 GB; with the unpacked game, about 20 GB of free space)."
+        [ "$OFFLINE" = 1 ] && die "the game isn't here and --offline was given. Run the setup without --offline to download it, or give its folder with --game-dir FOLDER."
+        if [ "$GUI" = 1 ]; then gui_find_game || gui_failed; fi
+        if [ -z "$found" ]; then
+            if ask "  Download the game now?" y; then found=download
+            else wait_for_game; fi
+        fi
     fi
     kind="${found%% *}" path="${found#* }"
-    if [ "$kind" = zip ]; then
-        ok "found $path"
-        dest="$(input "  Unpack it to which folder?" "$DEFAULT_GAME_DIR")"
-        dest="${dest/#\~/$HOME}"
-        if is_game_dir "$dest"; then
-            ok "$dest already has the game; using it"
-        else
-            info "unpacking (this takes a minute)..."
-            gui_busy "Unpacking the game into $(tildify "$dest")… This takes a few minutes."
-            extract_game_zip "$path" "$dest" || die "couldn't unpack $path"
-            gui_done
-            is_game_dir "$dest" && case "$path" in
-                "$HOME/Downloads"/*)
-                    ask "  Delete the downloaded ZIP ($(basename "$path"), $(du -k "$path" | awk '{printf "%.1f GB", $1 / 1048576}'))? The game is unpacked now, so it isn't needed any more." y \
-                        && rm -f "$path" && ok "deleted $path" ;;
-            esac
-        fi
+    if [ "$kind" = zip ] || [ "$kind" = download ]; then
+        [ "$kind" = zip ] && ok "found $path"
+        # A folder with only the launcher in it takes the game too (unpack-game
+        # checks that nothing else is in it).
+        while :; do
+            dest="$(input "  Put the game in which folder?" "${LAUNCHER_DIR:-$DEFAULT_GAME_DIR}")"
+            dest="${dest/#\~/$HOME}"
+            if is_game_dir "$dest" || is_launcher_dir "$dest" || [ ! -d "$dest" ] || [ -z "$(ls -A "$dest" 2>/dev/null)" ]; then break; fi
+            { [ "$GUI" = 1 ] || ! interactive; } && die "$dest isn't empty, so the game can't go there. Rename or move that folder, then run the setup again."
+            warn "$dest isn't empty; choose a new or empty folder"
+        done
+        if is_game_dir "$dest"; then ok "$dest already has the game; using it"
+        elif [ "$kind" = download ]; then install_game "$dest"
+        else install_game "$dest" "$path"; fi
         GAME_DIR="$(cd "$dest" && pwd -P)"
     else
         ok "found the game in $path"
@@ -948,6 +998,38 @@ get_game() {
     fi
     is_game_dir "$GAME_DIR" || die "\"$GAME_EXE\" isn't in $GAME_DIR"
     ok "Match3D Reborn is in $GAME_DIR"
+}
+
+# ------------------------------------------------------ the update server --
+#
+# Installs from before December 2026 (game 303) get their updates from the
+# developers' old update server, which has no new versions. The developers'
+# fix (an update tool linked in the game's chat) changes two values in the
+# game's Data/projectchat.client.json; the launcher then updates the game by
+# itself. The patcher makes the same change, with a backup, when the player
+# says yes, and only while the game is closed.
+
+check_update_channel() {  # check_update_channel GAME_DIR
+    local out
+    out="$(tool update-channel --game-dir "$1" 2>/dev/null)" || return 0
+    case "$out" in
+        current) ok "the game gets its updates from the current update server" ;;
+        "old "*) bad "the game can't update: it still uses the old update server (game 303). Run: bash m3dr-patcher-macos update" ;;
+    esac
+}
+
+switch_update_channel() {  # switch_update_channel GAME_DIR
+    local out
+    out="$(tool update-channel --game-dir "$1" 2>/dev/null)" || return 0
+    case "$out" in "old "*) ;; *) return 0 ;; esac
+    step "Switching the game to the current update server"
+    if ! ask "  The game still gets its updates from the old update server, so it stays on an old version (303). Switch it to the current one? This is the developers' own fix: it changes two lines in the game's Data/projectchat.client.json (the setup keeps a copy of the old file), and the game then updates itself on its next start." y; then
+        warn "left as it is: the game stays on its old version"
+        return 0
+    fi
+    out="$(tool update-channel --game-dir "$1" --switch)" || { bad "couldn't switch the game to the current update server: $out"; return 0; }
+    ok "switched; the old file is saved as ${out#switched }"
+    info "start the game: the launcher downloads the newest version first"
 }
 
 # ------------------------------------------------------------ dependencies --
@@ -1679,13 +1761,15 @@ cmd_check() {
         bad "Match3D Reborn isn't set up yet. Run: bash m3dr-patcher-macos install"
         summary; return 1
     fi
-    if [ -n "$GAME_DIR" ] && ! is_game_dir "$GAME_DIR"; then bad "the game is gone from $GAME_DIR"; GAME_DIR=""
+    if [ -n "$GAME_DIR" ] && is_launcher_dir "$GAME_DIR"; then
+        bad "$GAME_DIR $LAUNCHER_ONLY. Run: bash m3dr-patcher-macos update"; GAME_DIR=""
+    elif [ -n "$GAME_DIR" ] && ! is_game_dir "$GAME_DIR"; then bad "the game is gone from $GAME_DIR"; GAME_DIR=""
     elif [ -z "$GAME_DIR" ]; then find_game_dir || bad "the game folder isn't known"; fi
     check_wine
     check_prefix
     check_deps
     check_launcher
-    [ -n "$GAME_DIR" ] && is_game_dir "$GAME_DIR" && check_runtime
+    [ -n "$GAME_DIR" ] && is_game_dir "$GAME_DIR" && { check_runtime; check_update_channel "$GAME_DIR"; }
     check_last_session
     [ "$CMD" = check ] && check_patch_update
     summary
@@ -1721,7 +1805,7 @@ show_plan() {
     add="${add}• The apps “${APP_NAME}” and “${SETUP_APP_NAME}” in Applications (in your home folder).$NL"
     if find_game_dir; then have="${have}• Match3D Reborn ($(tildify "$GAME_DIR"))$NL"
     else
-        add="${add}• Match3D Reborn itself: you download it from the game's website and the setup unpacks it (about 12 GB).$NL"
+        add="${add}• Match3D Reborn itself: the setup downloads it from the developers' server (9 GB) and unpacks it (11 GB).$NL"
         need=$((need + 20000))
     fi
     free="$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 {print int($4 / 1024)}')"
@@ -1788,6 +1872,7 @@ setup() {  # setup install|update
     ensure_wine
     ensure_dxvk
     apply_patches
+    switch_update_channel "$GAME_DIR"
     save_config
     write_launcher
     write_app
@@ -1822,7 +1907,12 @@ cmd_update() {
     check_mac
     ensure_rosetta
     get_patch
-    find_game_dir || die "the game folder is gone (${GAME_DIR:-unknown}). Run: bash m3dr-patcher-macos install --game-dir FOLDER"
+    if ! find_game_dir; then
+        [ -n "$LAUNCHER_DIR" ] || die "the game folder is gone (${GAME_DIR:-unknown}). Run: bash m3dr-patcher-macos install --game-dir FOLDER"
+        fill_game_dir "$LAUNCHER_DIR"
+        is_game_dir "$LAUNCHER_DIR" || die "the game isn't in $LAUNCHER_DIR yet. Run the setup again to download it."
+        GAME_DIR="$LAUNCHER_DIR"
+    fi
     setup update
     reset_counts
     cmd_check

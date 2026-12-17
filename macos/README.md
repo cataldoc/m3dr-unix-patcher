@@ -34,9 +34,13 @@ one line into Terminal; after that, everything happens in Mac windows.
 2. **A window lists what the setup will add** to your Mac and how much space it needs. Nothing
    changes before you click **Set up**.
 
-3. **Download the game.** Click **Open the website**, then **Download for Windows**. Don't open
-   the ZIP. A window waits for the download and closes by itself when it's done. If macOS asks
-   whether Terminal may access your Downloads folder, click **Allow**.
+3. **Download the game.** Click **Download**: the setup downloads Match3D Reborn (about 9 GB)
+   from the developers' server. That takes a while. If the download stops, open the setup again:
+   it goes on where it stopped. If macOS asks whether Terminal may access your Downloads folder,
+   click **Allow**. *(Not released yet. Until then, the setup opens the game's website, but its
+   **Download for Windows** button now gives only the game's launcher, not the game. Download the
+   [whole game](https://downloads.match3d.top/match3d-downloads/client/325/c29fb6d543a03125/Match3D-Reborn-Client.zip)
+   (8.7 GB) instead; the setup finds it in Downloads.)*
 
    Already have the game? Click **I have it already…** and pick its ZIP or `Match3D Reborn.exe`.
 
@@ -93,11 +97,14 @@ What the setup adds:
 | The Match3D Reborn patch | the fixes that make the game work under Wine | 1 MB |
 | A Windows folder for the game, `~/Games/match3d-reborn-prefix` | your login and settings, and disk copies of the game's biggest files that save memory | about 1.4 GB |
 | The apps **Match3D Reborn** and **Match3D Reborn Setup** | start the game; check, update or remove the setup | |
-| Match3D Reborn itself | you download it from the game's website; the setup unpacks it to `~/Games/Match3D-Reborn` | about 12 GB |
+| Match3D Reborn itself | the setup downloads it from the developers' server (9 GB) and unpacks it to `~/Games/Match3D-Reborn` *(not released yet: until then, you download it)* | about 11 GB |
 
 Everything except Rosetta stays in your home folder, and Python, ffmpeg, Wine and DXVK stay in
 `~/Library/Application Support/m3dr-unix-patcher`, so they don't change your other programs.
-The game's own files are never changed.
+The game's own files are never changed, with one exception that the setup asks about first: a
+game stuck on version 303 gets the developers' own fix for that. The setup changes two lines in
+the game's `Data/projectchat.client.json` and keeps a copy of the old file; the game then updates
+itself *(not released yet)*.
 
 Fixes only the Mac needs:
 
@@ -123,7 +130,10 @@ Mac, such as Boot Camp or Parallels Desktop.
 ## If something goes wrong
 
 1. Open **Match3D Reborn Setup** and choose **Check for problems and updates**. Lines with ✗
-   say what's wrong, and the setup offers to repair it.
+   say what's wrong, and the setup offers to repair it. This also fixes a game folder that has
+   only the game's launcher (from the website's **Download for Windows** ZIP: the game then says
+   **You must install .NET to run this application**), and a game stuck on version 303 *(not
+   released yet)*.
 2. If the game still doesn't start or looks wrong, choose **Make a bug report** and
    [open an issue](https://github.com/kinragiez/m3dr-unix-patcher/issues) with the file attached.
 
