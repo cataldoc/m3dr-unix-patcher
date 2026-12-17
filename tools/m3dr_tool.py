@@ -91,6 +91,22 @@ WASD_LAYOUTS = [  # the movement function's layouts (wasd.c: move_layouts); the 
         "slot_loads": [0x09a, 0x377, 0x262, 0x2c0, 0x2fa],
         "host": (0x1c6, 2),
     },
+    {
+        "builds": ".355",
+        "anchor": (0x19d, "84 c0 0f 84 4e 06 00 00"),
+        "anchor_call": True,  # the anchor code follows a call of WASD_FLAG_FN at that offset
+        "len": 0x831,
+        "code": [
+            (0x000, "40 55 48 8d ac 24 80 fe ff ff 48 81 ec 80 02 00 00"),
+            (0x08e, "4c 8d 3d ?? ?? ?? ?? 42 8b 4c 3b 08 ff 15"),
+            (0x10f, "48 8b 05 ?? ?? ?? ?? 33 d2 b9 32 01 00 00 ff d0 84 c0 0f 85 eb 06 00 00 "
+                    "48 8b 05 ?? ?? ?? ?? 33 d2 b9 31 01 00 00 ff d0"),
+            (0x16f, "e8 ?? ?? ?? ?? 84 c0 0f 85 96 06 00 00 4c 89 a4 24 78 02 00 00 4c 89 ac 24 70 02 00 00 "
+                    "e8 ?? ?? ?? ?? 48 8b f8 48 85 c0 0f 84 5b 06 00 00"),
+        ],
+        "slot_loads": [0x09a, 0x357, 0x242, 0x2a0, 0x2da],
+        "host": (0x1a4, 2),
+    },
 ]
 WASD_SLOTS = [  # (offset from Input.GetKey's pointer, name); read by "call [rip+x]" or "mov rax/r8,[rip+x]"
     (0x00, "Input.GetKey"),
@@ -107,10 +123,9 @@ WASD_STOP_HEAD = ("40 53 48 83 ec 40 48 8b 02 48 8b da 48 8b 08 48 85 c9 0f 84 f
                   "84 c0 0f 84 a9 00 00 00 48 8b cf e8 ?? ?? ?? ?? 84 c0 0f 84 99 00 00 00")
 WASD_STOP_AFTER = "84 c0 0f 84 8c 00 00 00"
 SCN_EXECUTE, SCN_READ, SCN_WRITE = 0x20000000, 0x40000000, 0x80000000
-# mov dword [reg+0x20], <api>; then either mov dword [reg+0x48], 0; mov byte [reg+0x5c], 0
-# or xor rNd,rNd; mov [reg+0x48],rNd; mov [reg+0x5c],rNb (rN = r8..r15; tv_apis checks the registers)
-TV_SITE = re.compile(rb"\xc7([\x40-\x43\x45-\x47])\x20(.)\x00\x00\x00"
-                     rb"(?:\xc7\1\x48\x00\x00\x00\x00\xc6\1\x5c\x00|\x45\x33(.)\x44\x89(.)\x48\x44\x88\4\x5c)", re.S)
+# The start of a TV backend site: mov dword [reg+0x20], imm32 (c7, REX.B only
+# for r8..r15). tv_apis reads the rest the way rebornmf.c's match_site does.
+TV_SITE = re.compile(rb"\x41?\xc7[\x40-\x43\x45-\x47]\x20", re.S)
 
 
 def out_json(obj):
@@ -524,9 +539,14 @@ def wasd_sites(pe):
             return rva + 7 + struct.unpack_from("<i", op, 3)[0]
         return None
 
+    flag_fn = find(WASD_FLAG_FN)
+    flag_fn = flag_fn[0] if len(flag_fn) == 1 else None
+
     def find_move_as(layout):  # wasd.c: find_move_as
         anchor, anchor_code = layout["anchor"]
-        anchors = find(anchor_code)
+        if layout.get("anchor_call") and flag_fn is None:
+            return "movement code", -1
+        anchors = find(anchor_code, flag_fn) if layout.get("anchor_call") else find(anchor_code)
         start = anchors[0] - anchor if len(anchors) == 1 else -1
         if start < 0 or not in_section(start, layout["len"], SCN_EXECUTE) or \
                 not all(matches(start + off, pat) for off, pat in layout["code"]):
@@ -549,24 +569,88 @@ def wasd_sites(pe):
     else:
         return bad, False, False
     moving = fits(start + layout["host"][0], layout["host"][1])
-    flag_fn = find(WASD_FLAG_FN)
-    calls = find(WASD_STOP_AFTER, flag_fn[0]) if len(flag_fn) == 1 else []
+    calls = find(WASD_STOP_AFTER, flag_fn) if flag_fn is not None else []
     head = len(WASD_STOP_HEAD.split())
     stopping = len(calls) == 1 and calls[0] >= head and in_section(calls[0] - head, head, SCN_EXECUTE) and \
         matches(calls[0] - head, WASD_STOP_HEAD) and fits(calls[0], 5)
     return "", moving, stopping
 
 
+def tv_store(data, i):
+    """rebornmf.c: parse_store. (length, base, disp, size, reg or -1, imm) of
+    "mov [base+disp8], imm/reg" at data[i], or None."""
+    rex = data[i] if data[i] & 0xf0 == 0x40 else 0
+    n = i + (1 if rex else 0)
+    if rex & 8 or n + 3 > len(data):
+        return None
+    op, modrm, disp = data[n], data[n + 1], data[n + 2]
+    if modrm & 0xc0 != 0x40 or modrm & 7 == 4:
+        return None
+    base, n = modrm & 7 | (rex & 1) << 3, n + 3
+    if op in (0xc7, 0xc6):
+        size = 4 if op == 0xc7 else 1
+        if modrm & 0x38 or rex not in (0, 0x41) or n + size > len(data):
+            return None
+        return n + size - i, base, disp, size, -1, int.from_bytes(data[n:n + size], "little")
+    if op in (0x89, 0x88):
+        reg = modrm >> 3 & 7 | (rex & 4) << 1
+        if op == 0x88 and not rex and reg >= 4:
+            return None
+        return n - i, base, disp, 4 if op == 0x89 else 1, reg, 0
+    return None
+
+
+def tv_xor_self(data, i):
+    """rebornmf.c: parse_xor_self. (length, register) of "xor rN,rN" at data[i], or None."""
+    rex = data[i] if data[i] & 0xf0 == 0x40 else 0
+    n = i + (1 if rex else 0)
+    if rex & 0x0a or n + 2 > len(data) or data[n] not in (0x31, 0x33) or data[n + 1] & 0xc0 != 0xc0:
+        return None
+    modrm = data[n + 1]
+    if modrm >> 3 & 7 != modrm & 7 or bool(rex & 4) != bool(rex & 1):
+        return None
+    return n + 2 - i, modrm & 7 | (rex & 1) << 3
+
+
+def tv_site(data, i):
+    """rebornmf.c: match_site. (length, videoApi value) of the site at data[i], or None."""
+    a = tv_store(data, i)
+    if not a or a[2] != 0x20 or a[3] != 4 or a[4] >= 0:
+        return None
+    n, zero = i + a[0], -1
+    x = tv_xor_self(data, n)
+    if x:
+        n, zero = n + x[0], x[1]
+    b = tv_store(data, n)
+    if not b or b[1] != a[1] or b[2] != 0x48 or b[3] != 4:
+        return None
+    n += b[0]
+    c = tv_store(data, n)
+    if not c or c[1] != a[1] or c[2] != 0x5c or c[3] != 1:
+        return None
+    n += c[0]
+    if (b[5] != 0) if b[4] < 0 else (zero >= 0 and b[4] != zero):
+        return None
+    if (c[5] != 0) if c[4] < 0 else (c[4] != (zero if zero >= 0 else b[4])):
+        return None
+    return n - i, a[5]
+
+
 def tv_apis(pe):
-    """The videoApi values of the sites rebornmf.c's match_site would find."""
+    """The videoApi values of the sites rebornmf.c's find_sites would find."""
     apis = []
     for va, data in pe.code():
-        for m in TV_SITE.finditer(data):
-            if m.group(3) is not None:  # the zeroed-register form: same register in all three
-                z, r = m.group(3)[0], m.group(1)[0]
-                if z >> 6 != 3 or z & 7 != (z >> 3) & 7 or m.group(4)[0] != 0x40 | (z & 0x38) | (r & 7):
-                    continue
-            apis.append(m.group(2)[0])
+        pos = 0
+        while True:
+            m = TV_SITE.search(data, pos)
+            if not m:
+                break
+            site = tv_site(data, m.start()) if m.start() + 24 <= len(data) else None  # find_sites: SITE_MAX
+            if site and site[1] <= 0xff:
+                apis.append(site[1])
+                pos = m.start() + site[0]
+            else:
+                pos = m.start() + 1
     return apis
 
 
