@@ -29,6 +29,11 @@
       "release": "reborn-2026.12.11.301",
       "native_sha256": "ed3f7b20bcfecfd8dc51235435b20cc4c00700108f38654171827b0b4876c3b0",
       "tested_on": "2026-12-11"
+    },
+    {
+      "release": "reborn-2026.12.17.355",
+      "native_sha256": "5af5e284d457ba103c5852faf37be87310ff6463407ef3e2d732dbe248b3e165",
+      "tested_on": "2026-12-17"
     }
   ]
 }

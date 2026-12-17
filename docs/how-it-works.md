@@ -107,8 +107,7 @@ chosen to sort first: `{1c6f0a8e-...}` before Wine's `{477ec299-...}` for `file:
 `{268a16b7-...}` before Wine 11's `{44cb442b-...}` for `http:`/`https:`. (Patch 1.0 used
 `{5b1f2c3e-...}`, which sorts after Wine 11's handler, and wrote it to the 32-bit view on Wine 8.3,
 where the game never looked; the patcher removes both.) Nothing in the game folder is changed,
-except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below, *not released
-yet*).
+except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below).
 
 - **Backend switch** (`rebornmf.c`). The `file:` handler passes every request on to Wine's own
   handler, but it makes the game load the DLL. Inside the game process the DLL waits for
@@ -131,18 +130,18 @@ yet*).
   30 seconds for it to answer. Before patch 1.2.0 it waited 10, and on a Mac the
   helper's first start took 13, so the first TV link failed *(seen on a Mac)*. Files are cached in
   `~/.cache/match3d-reborn-tv/` for a day (4 GB at most).
-  *Not released yet:* the game gives up on a TV after 45 seconds, shows "video unavailable" and
-  asks again with a new link, so a video that takes longer to download (a 35-minute YouTube video
-  at 720p is about 1 GB) never played. Now the DLL asks with `&grow=1`, and the helper downloads an
-  HLS video the way it records a live stream (below): into a growing file, from the start, as fast
-  as it can, answering `GROW <id> <seconds> <path>` once the first seconds are in, usually within
-  2 seconds. ffmpeg leaves the length in the file's header 0 until it finishes, so the helper
-  writes the playlist's total length there before it answers; the media engine then sees an
-  ordinary video of that length that can be seeked. A seek past what's downloaded waits for the
-  download *(tested: in a 3-minute video downloading at twice its playback speed, a seek to
-  1:00 played 22 seconds later)*. Each TV gets its own download, deleted when the TV closes, so
-  nothing is cached. A plain MP4 link is still downloaded whole first.
-- **Live streams** (`livestream.c`; *not released yet*). A live HLS stream (Twitch or YouTube
+  The game gives up on a TV after 45 seconds, shows "video unavailable" and asks again with a new
+  link, so before patch 1.3.0 a video that takes longer to download (a 35-minute YouTube video at
+  720p is about 1 GB) never played. Now the DLL asks with `&grow=1`, and the helper downloads an HLS
+  video the way it records a live stream (below): into a growing file, from the start, as fast as it
+  can, answering `GROW <id> <seconds> <path>` once the first seconds are in, usually within 2
+  seconds. ffmpeg leaves the length in the file's header 0 until it finishes, so the helper writes
+  the playlist's total length there before it answers; the media engine then sees an ordinary video
+  of that length that can be seeked. A seek past what's downloaded waits for the download *(tested:
+  in a 3-minute video downloading at twice its playback speed, a seek to 1:00 played 22 seconds
+  later)*. Each TV gets its own download, deleted when the TV closes, so nothing is cached. A plain
+  MP4 link is still downloaded whole first.
+- **Live streams** (`livestream.c`; since patch 1.3.0). A live HLS stream (Twitch or YouTube
   live, which the game's runtime passes through its own proxy on `127.0.0.1`) never finishes
   downloading, so the
   helper used to refuse it. Now the DLL asks with `&live=1`, and the helper records the stream
@@ -191,7 +190,7 @@ yet*).
   engine first and stays off if it doesn't match. On Wine 11.23 it stays off ("seeking not added"),
   as it should: that media engine seeks by itself. The one difference there is that joining a room
   whose video has finished shows the first frame instead of the last.
-- **Cut-off lookups** (`tvscratch.c`; *not released yet*). Since build 312 the launcher looks up
+- **Cut-off lookups** (`tvscratch.c`; since patch 1.3.0). Since build 312 the launcher looks up
   each TV link itself with the game's `Data/MediaTools/yt-dlp.exe`, with `TMP` set to
   `<game>/.local/tv-tools-cache/extract-312` (`%LOCALAPPDATA%\Match3DReborn-TV312\extract-312`
   when the game's path is long). yt-dlp is a PyInstaller program: it unpacks itself into a new
@@ -208,11 +207,11 @@ yet*).
   without following links, and closes the lock. The log says `tv lookups: deleted _MEFF51.tmp`.
   After a failed lookup the launcher refuses the same link for 60 seconds.
 
-Limits: a TV starts once its whole video is downloaded (usually a few seconds, up to a minute for
-a long video), and a video that takes longer than 45 seconds to download, or a live stream, doesn't
-play. *(Not released yet: a video starts within a few seconds and plays while it downloads; seeking
-past what's downloaded waits for the download. Live streams play, stop for about 3 seconds right
-after they start, can't be seeked, and show Twitch ads grey or garbled.)*
+Limits: a plain MP4 link starts once its whole video is downloaded (usually a few seconds), and a
+seek past what's downloaded of an HLS video waits for the download. Live streams stop for about 3
+seconds right after they start, can't be seeked, and show Twitch ads grey or garbled. Before patch
+1.3.0 every TV started only once its whole video was downloaded, a video that took longer than 45
+seconds to download didn't play, and neither did live streams.
 
 ## 5. WASD doesn't move you (in rooms you host)
 
@@ -325,7 +324,7 @@ and its .NET runtime at the top, the game under `Data/`). Its link
 (`https://downloads.match3d.top/match3d-downloads/client/<release>/<id>/Match3D-Reborn-Client.zip`)
 is in the newer launchers, not on the website.
 
-**What the patcher does** *(not released yet)*:
+**What the patcher does** (since 1.3.0):
 
 - A game folder needs `Match3D Reborn.exe` and a `Data` folder, and a game ZIP needs both too
   (`m3dr_tool.py find-game`). The patcher tells the player when a ZIP or folder has only the
@@ -367,7 +366,7 @@ The developers' own fix is an update tool linked in the game's chat. It doesn't 
 It changes those two values and puts in a newer launcher, which the launcher would download by
 itself anyway. Players have made the same two changes by hand, and the game then updated itself.
 
-**What the patcher does** *(not released yet)*:
+**What the patcher does** (since 1.3.0):
 
 - `check` reports a game on the old server (`m3dr_tool.py update-channel`).
 - `update`, and `install` for an existing folder, ask, then make the same change.
@@ -388,9 +387,9 @@ itself anyway. Players have made the same two changes by hand, and the game then
 | Wine prefix | `~/Games/match3d-reborn-prefix/` by default; `rebornmf.dll` in its `system32` (and `ncrypt.dll` on Wine 8.3), registry keys, a drive letter, and `m3dr-patch.json` (patch and Wine version) |
 | Page-aligned copies of the game's big DLLs | `<prefix>/drive_c/ProgramData/m3dr-dll-cache/`, made when the game first loads them (section 6) |
 | Patch files and TV helper | `~/.local/share/m3dr-linux-patcher/` |
-| The game, when the patcher downloads it *(not released yet)* | the ZIP in `~/Downloads` (deleted after unpacking if you say yes), the game in `~/Games/Match3D-Reborn` by default |
-| Leftovers of cut-off TV lookups *(not released yet)* | deleted by `rebornmf.dll` while the game runs: `_ME*.tmp` folders in `<game folder>/.local/tv-tools-cache/extract-312/` (section 4) |
-| A game stuck on version 303 *(not released yet)* | `<game folder>/Data/projectchat.client.json`, after asking, with a copy as `projectchat.client.json.before-m3dr-update-channel` (section 9) |
+| The game, when the patcher downloads it | the ZIP in `~/Downloads` (deleted after unpacking if you say yes), the game in `~/Games/Match3D-Reborn` by default |
+| Leftovers of cut-off TV lookups | deleted by `rebornmf.dll` while the game runs: `_ME*.tmp` folders in `<game folder>/.local/tv-tools-cache/extract-312/` (section 4) |
+| A game stuck on version 303 | `<game folder>/Data/projectchat.client.json`, after asking, with a copy as `projectchat.client.json.before-m3dr-update-channel` (section 9) |
 
 `<Lutris data>` is `~/.local/share/lutris` (Flatpak: `~/.var/app/net.lutris.Lutris/data/lutris`).
 `<Lutris config>` is `~/.config/lutris` when that exists, otherwise `<Lutris data>`. The patcher

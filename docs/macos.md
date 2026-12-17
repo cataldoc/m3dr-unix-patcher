@@ -49,17 +49,17 @@ paste this line and press Enter:
 curl -fLO https://github.com/kinragiez/m3dr-unix-patcher/releases/latest/download/m3dr-patcher-macos && bash m3dr-patcher-macos
 ```
 
-From there it asks everything in Mac windows (since Mac patcher 1.2.0; 1.1.0 asked in
-Terminal). The first one lists what it will add to the Mac and
-what's there already, with the disk space needed; nothing changes before you click **Set up**.
-It then downloads the game itself (9 GB) from the developers' server, after a window asking
-**Download** or **I have it already…** *(not released yet; until then it opens the game's
-website, whose **Download for Windows** ZIP now holds only the launcher)*. The patcher downloads the newest patch from this
-repository's releases (patch 1.1.0 or newer: patch 1.0 has no files for Wine 11). The last window
-offers to start the game. Later, start it from the app **Match3D Reborn**, and check, update,
-report or remove the setup with the app **Match3D Reborn Setup** (both in `~/Applications`, found
-by Launchpad and Spotlight). [macos/README.md](../macos/README.md) is the guide: what your Mac
-needs, what to look at, and what to send back.
+From there it asks everything in Mac windows (since Mac patcher 1.2.0; 1.1.0 asked in Terminal). The
+first one lists what it will add to the Mac and what's there already, with the disk space needed;
+nothing changes before you click **Set up**. It then downloads the game itself (9 GB) from the
+developers' server, after a window asking **Download** or **I have it already…** (since Mac patcher
+1.3.0; before, it opened the game's website, whose **Download for Windows** ZIP now holds only the
+launcher). The patcher downloads the newest patch from this repository's releases (patch 1.1.0 or
+newer: patch 1.0 has no files for Wine 11). The last window offers to start the game. Later, start
+it from the app **Match3D Reborn**, and check, update, report or remove the setup with the app
+**Match3D Reborn Setup** (both in `~/Applications`, found by Launchpad and Spotlight).
+[macos/README.md](../macos/README.md) is the guide: what your Mac needs, what to look at, and what
+to send back.
 
 Terminal is needed once because of Gatekeeper: an app downloaded from the web must be notarized
 by Apple (a paid developer account), or the user has to allow it in System Settings > Privacy &
@@ -85,8 +85,8 @@ on the Mac aren't either *(expected)*.
    Downloads, resumable, under `caffeinate -i`; the user can also pick a ZIP or
    `Match3D Reborn.exe`. It unpacks the ZIP to `~/Games/Match3D-Reborn` and offers to delete the
    ZIP. A game folder with only the launcher in it gets the game the same way, from `check` and
-   `update`. See [how-it-works.md](how-it-works.md#8-getting-the-game) *(not released yet; until
-   then it opened the website and waited for the download)*.
+   `update`. See [how-it-works.md](how-it-works.md#8-getting-the-game). Before 1.3.0 it opened
+   the website and waited for the download.
 4. Downloads Gcenx's `wine-devel-11.23-macos-x64.tar.xz` (226 MB, checksum-pinned) and keeps only
    `Wine Devel.app/Contents/Resources/wine`. That folder is self-contained (its libraries are
    found relative to it), and a plain folder doesn't register itself as an app for `.exe` files.
@@ -114,12 +114,11 @@ Questions and progress come as Mac dialogs through `osascript`; `--no-gui` asks 
 instead. Commands: `install`, `run`, `check`, `update`, `renderer`, `uninstall`, `report` (see
 `bash m3dr-patcher-macos help`). It never changes the game folder (except for the switch of a
 game stuck on version 303 to the current update server, after asking, as on Linux: see
-[how-it-works.md](how-it-works.md#9-games-stuck-on-version-303); not released yet, and the DLL deleting what a
-cut-off TV lookup leaves in `.local`: [how-it-works.md](how-it-works.md#4-tvs-never-play), also not
-released yet), and it doesn't change a file
-in the prefix while the game runs: it checks the lock the prefix's wineserver holds in
-`/tmp/.wine-<uid>/server-<device>-<inode>/`, because macOS has no `/proc` to look for the game's
-processes.
+[how-it-works.md](how-it-works.md#9-games-stuck-on-version-303); and the DLL deleting what a
+cut-off TV lookup leaves in `.local`: [how-it-works.md](how-it-works.md#4-tvs-never-play)), and it
+doesn't change a file in the prefix while the game runs: it checks the lock the prefix's
+wineserver holds in `/tmp/.wine-<uid>/server-<device>-<inode>/`, because macOS has no `/proc` to
+look for the game's processes.
 
 ### What it writes where
 

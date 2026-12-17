@@ -37,10 +37,7 @@ one line into Terminal; after that, everything happens in Mac windows.
 3. **Download the game.** Click **Download**: the setup downloads Match3D Reborn (about 9 GB)
    from the developers' server. That takes a while. If the download stops, open the setup again:
    it goes on where it stopped. If macOS asks whether Terminal may access your Downloads folder,
-   click **Allow**. *(Not released yet. Until then, the setup opens the game's website, but its
-   **Download for Windows** button now gives only the game's launcher, not the game. Download the
-   [whole game](https://downloads.match3d.top/match3d-downloads/client/325/c29fb6d543a03125/Match3D-Reborn-Client.zip)
-   (8.7 GB) instead; the setup finds it in Downloads.)*
+   click **Allow**.
 
    Already have the game? Click **I have it already…** and pick its ZIP or `Match3D Reborn.exe`.
 
@@ -97,16 +94,15 @@ What the setup adds:
 | The Match3D Reborn patch | the fixes that make the game work under Wine | 1 MB |
 | A Windows folder for the game, `~/Games/match3d-reborn-prefix` | your login and settings, and disk copies of the game's biggest files that save memory | about 1.4 GB |
 | The apps **Match3D Reborn** and **Match3D Reborn Setup** | start the game; check, update or remove the setup | |
-| Match3D Reborn itself | the setup downloads it from the developers' server (9 GB) and unpacks it to `~/Games/Match3D-Reborn` *(not released yet: until then, you download it)* | about 11 GB |
+| Match3D Reborn itself | the setup downloads it from the developers' server (9 GB) and unpacks it to `~/Games/Match3D-Reborn` | about 11 GB |
 
 Everything except Rosetta stays in your home folder, and Python, ffmpeg, Wine and DXVK stay in
 `~/Library/Application Support/m3dr-unix-patcher`, so they don't change your other programs.
 The game's own files are never changed, with one exception that the setup asks about first: a
 game stuck on version 303 gets the developers' own fix for that. The setup changes two lines in
 the game's `Data/projectchat.client.json` and keeps a copy of the old file; the game then updates
-itself *(not released yet)*. While you play, the patch also deletes the temporary files a cut-off
-TV lookup leaves in the game's hidden `.local` folder, because they stop every TV *(not released
-yet)*.
+itself. While you play, the patch also deletes the temporary files a cut-off TV lookup leaves in
+the game's hidden `.local` folder, because they stop every TV.
 
 Fixes only the Mac needs:
 
@@ -129,10 +125,11 @@ Mac, such as Boot Camp or Parallels Desktop.
   apps helps.
 - **Every TV says "video unavailable"**, whatever the link: a TV lookup that was cut off (the game
   closed during it, or it took longer than 45 seconds) left a folder behind, and the game's
-  launcher won't look up any link while it's there. Quit the game. In Finder, open the game
-  folder, press Cmd+Shift+. to show hidden folders, open `.local/tv-tools-cache/extract-312` and
-  delete the folder whose name starts with `_ME` and ends in `.tmp`. The next version deletes it
-  by itself *(not released yet)*.
+  launcher won't look up any link while it's there. The patch deletes that folder by itself
+  within a few seconds while the game runs; a patch older than 1.3.0 doesn't, so open **Match3D
+  Reborn Setup** to update it. To delete it by hand, quit the game, open the game folder in
+  Finder, press Cmd+Shift+. to show hidden folders, open `.local/tv-tools-cache/extract-312` and
+  delete the folder whose name starts with `_ME` and ends in `.tmp`.
 - **Wine's other graphics mode** (OpenGL) doesn't work: the game stops with a graphics error.
 
 ## If something goes wrong

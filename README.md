@@ -35,11 +35,7 @@ connection.
 2. **Let the patcher download the game.** It asks first, then downloads Match3D Reborn (about
    9 GB) from the developers' server and unpacks it. That takes a while. If the download stops,
    paste the line again: it goes on where it stopped. If the game's ZIP is already in your
-   Downloads folder, the patcher uses that one. *(Not released yet. Until then, the patcher opens
-   the game's website, but its **Download for Windows** button now gives only the game's
-   launcher, not the game. Download the
-   [whole game](https://downloads.match3d.top/match3d-downloads/client/325/c29fb6d543a03125/Match3D-Reborn-Client.zip)
-   (8.7 GB) into your Downloads folder instead; the patcher finds it there.)*
+   Downloads folder, the patcher uses that one.
 
 3. **Answer the patcher's questions.** Pressing Enter takes the suggested answer. It asks before
    it installs anything on your system, such as Lutris, and may ask for your password for that.
@@ -78,7 +74,7 @@ It does these steps for you, and asks before each bigger one:
 1. **Downloads the newest patch** from this project's releases and checks that it arrived
    intact.
 2. **Gets the game** if it isn't on your PC yet: downloads it from the developers' server and
-   unpacks it to `~/Games/Match3D-Reborn` *(not released yet)*.
+   unpacks it to `~/Games/Match3D-Reborn`.
 3. **Installs Lutris** if you don't have it, and the system packages the game needs, for example
    for playing videos.
 4. **Installs Wine for this game.** [Wine](https://www.winehq.org/) runs Windows programs on
@@ -92,9 +88,9 @@ It does these steps for you, and asks before each bigger one:
 
 It never changes the game's own files, with one exception that it asks about first: a game stuck
 on version 303 gets the developers' own fix for that (see
-[If something goes wrong](#if-something-goes-wrong)) *(not released yet)*. While you play, the
-patch also deletes the temporary files a cut-off TV lookup leaves in the game's hidden `.local`
-folder, because they stop every TV *(not released yet)*.
+[If something goes wrong](#if-something-goes-wrong)). While you play, the patch also deletes the
+temporary files a cut-off TV lookup leaves in the game's hidden `.local` folder, because they stop
+every TV.
 
 ## How the fixes work
 
@@ -145,11 +141,11 @@ how many TV links played.
 
    | Problem | What to do |
    | --- | --- |
-   | On the first start, a window says **You must install .NET to run this application**, or the launcher says **Action needed: Choose the game folder or original ZIP** | The game folder has only the game's launcher: the website's **Download for Windows** ZIP has nothing else in it since December 2026. Paste the install line again and let it fix the problems: it downloads the game into that folder *(not released yet)*. |
-   | The game stays on version 303 and never updates | The game still asks the developers' old update server for updates. Paste the install line again and let it fix the problems. After you say yes, it makes the developers' own fix: it changes two lines in the game's `Data/projectchat.client.json` and keeps a copy of the old file. The next start updates the game *(not released yet)*. |
+   | On the first start, a window says **You must install .NET to run this application**, or the launcher says **Action needed: Choose the game folder or original ZIP** | The game folder has only the game's launcher: the website's **Download for Windows** ZIP has nothing else in it since December 2026. Paste the install line again and let it fix the problems: it downloads the game into that folder. |
+   | The game stays on version 303 and never updates | The game still asks the developers' old update server for updates. Paste the install line again and let it fix the problems. After you say yes, it makes the developers' own fix: it changes two lines in the game's `Data/projectchat.client.json` and keeps a copy of the old file. The next start updates the game. |
    | The game freezes before its window appears | Run `./m3dr-patcher update`. Lutris probably isn't using the patch's Wine (`wine-11.23-amd64-m3dr`) for the game any more. |
-   | TVs show the link but stay black, or say "video unavailable" | Wait a little: a TV starts once its video is downloaded, from a few seconds up to a minute for a long one. A video that takes longer than 45 seconds to download shows "video unavailable", and live streams (Twitch, YouTube live) don't work in the current version. The next one plays both, and starts a video within a few seconds while it downloads *(not released yet)*. If no TV ever plays, the patcher's check lists what's missing. |
-   | **Every** TV says "video unavailable", whatever the link | A TV lookup that was cut off (the game closed during it, or it took longer than 45 seconds) left a folder behind, and the game's launcher won't look up any link while it's there. Close the game. In the game folder, open the hidden folder `.local/tv-tools-cache/extract-312` (Ctrl+H shows hidden folders in most file managers) and delete the folder whose name starts with `_ME` and ends in `.tmp`. The next patch version deletes it by itself *(not released yet)*. |
+   | TVs show the link but stay black, or say "video unavailable" | Wait a few seconds: a video starts while it downloads, and live streams (Twitch, YouTube live) play too. A patch older than 1.3.0 starts a video only once it's downloaded, says "video unavailable" when that takes longer than 45 seconds, and plays no live streams: paste the install line again to update it. If no TV ever plays, the patcher's check lists what's missing. |
+   | **Every** TV says "video unavailable", whatever the link | A TV lookup that was cut off (the game closed during it, or it took longer than 45 seconds) left a folder behind, and the game's launcher won't look up any link while it's there. The patch deletes that folder by itself within a few seconds while the game runs; a patch older than 1.3.0 doesn't, so paste the install line again to update it. To delete it by hand, close the game, open the hidden folder `.local/tv-tools-cache/extract-312` in the game folder (Ctrl+H shows hidden folders in most file managers) and delete the folder whose name starts with `_ME` and ends in `.tmp`. |
    | The launcher closes with error 0xe0434352 | In Lutris, open the game's Wine options and remove the DLL override for `mscoree`. |
    | The launcher shows a crypto or update error | Run `./m3dr-patcher update`. |
    | "Match3D Reborn is running" during an update | Close the game and its launcher first. |
@@ -184,7 +180,7 @@ you want.
    (the website's ZIP since December 2026) don't count. Otherwise it downloads the full game's
    ZIP from `downloads.match3d.top`, with the link it finds in the newest launcher on the
    developers' update server, into Downloads (resumable), and unpacks it into a temporary folder
-   next to the target, checking each file's CRC *(not released yet)*. See
+   next to the target, checking each file's CRC. See
    [docs/how-it-works.md](docs/how-it-works.md#8-getting-the-game).
 3. Finds Lutris (native or Flatpak). If neither is installed, it offers to install it with your
    package manager or from Flathub, or to let you install it yourself.
@@ -245,9 +241,9 @@ m3dr-patcher [command] [options]
 | Command | What it does |
 | --- | --- |
 | *(none)* | `install` if Match3D Reborn isn't in Lutris yet, otherwise `check` |
-| `install` | sets everything up; downloads the game when it isn't on your PC yet *(not released yet)* |
+| `install` | sets everything up; downloads the game when it isn't on your PC yet |
 | `check` | checks the setup and whether the current game build still matches the patch. Changes nothing |
-| `update` | downloads the newest patch and applies it to every Match3D Reborn entry in Lutris, then checks. Asks before it moves an entry to another Wine version. Puts the game into a game folder that has only its launcher, and moves a game stuck on version 303 to the current update server, after asking *(not released yet)* |
+| `update` | downloads the newest patch and applies it to every Match3D Reborn entry in Lutris, then checks. Asks before it moves an entry to another Wine version. Puts the game into a game folder that has only its launcher, and moves a game stuck on version 303 to the current update server, after asking |
 | `uninstall` | removes what the patcher added, asking about each part. Never touches the game files |
 | `report` | collects the check output and logs into `~/m3dr-report-<time>.tar.gz` for a bug report |
 | `help` | shows the help |
@@ -322,18 +318,18 @@ part to include your latest session.
 - **The launcher closes with error 0xe0434352**: the DLL `mscoree` is disabled in the entry's
   Wine options (DLL overrides). The launcher needs it; remove that override.
 - **TVs show the link but stay black**: `ffmpeg` or the GStreamer plugins are missing (`check`
-  lists them), or the video is a live stream (Twitch, YouTube live), which only the next patch
-  version plays *(not released yet)*. With that version, a live TV stops for about 3 seconds right
-  after it starts, and a Twitch ad shows a grey or garbled picture until the stream comes back.
-- **A TV says "video unavailable"** with a long video: the game gives up on a TV after 45 seconds,
-  and the current patch first downloads the whole video. The next patch version plays a video
-  while it downloads *(not released yet)*.
+  lists them), or the video is a live stream (Twitch, YouTube live) and the patch is older than
+  1.3.0, which plays no live streams. A live TV stops for about 3 seconds right after it starts,
+  and a Twitch ad shows a grey or garbled picture until the stream comes back.
+- **A TV says "video unavailable"** with a long video: the game gives up on a TV after 45 seconds.
+  Since 1.3.0 the patch plays a video while it downloads; older patches first download the whole
+  video.
 - **Every TV says "video unavailable"**, whatever the link: the launcher looks up each TV link
   with the game's own yt-dlp, which unpacks itself into a folder in
   `<game>/.local/tv-tools-cache/extract-312`. Under Wine that folder is called `_ME….tmp`, not
   `_MEI…` as on Windows. When a lookup is cut off, the folder stays, and the launcher refuses every
-  later lookup until it's gone. Delete it while the game is closed. The next patch version deletes
-  it by itself as soon as no lookup is running *(not released yet)*.
+  later lookup until it's gone. Since 1.3.0 the patch deletes it by itself as soon as no lookup is
+  running; with an older patch, delete it while the game is closed.
 - **"Match3D Reborn is running"** during `update` or `uninstall`: replacing the DLLs while the
   game runs could crash it, so the patcher waits.
 

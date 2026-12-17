@@ -22,18 +22,23 @@ added to the Mac, and nothing changes before you click **Set up**. Later, the ap
 
 ## What's new
 
-- **WASD works again in rooms you host.** Two game updates this month moved the game code the
-  fix needs, so the fix switched itself off. It now finds that code by itself when the game
-  starts, so updates that only move it around no longer break it.
-- **Linux: more distributions covered.** The patcher now also checks the Linux libraries Wine
-  needs (window, fonts, secure downloads, sound) and that each graphics card has a Vulkan
-  driver, and installs what's missing with your distribution's package names.
-  - **Arch:** installs the libraries Arch's Wine leaves optional, and says to update the system
-    first when `pacman` can't download a package.
-  - **Fedora:** recognises Fedora's own H.264 video codec (openh264), and mentions RPM Fusion
-    only when video codecs are really missing.
-  - **Debian:** suggests the Lutris Flatpak when Debian's Lutris package isn't available, and
-    asks for the root password when `sudo` isn't set up.
+- **New players get the whole game.** Since December 2026 the website's **Download for Windows**
+  ZIP holds only the game's launcher. The patcher now downloads the full game (about 9 GB) from
+  the developers' server, also into a game folder that has only the launcher. On a Mac, click
+  **Download** in the setup window.
+- **Games stuck on version 303 update again.** Such a game still asks the developers' old update
+  server. After you say yes, the patcher makes the developers' own fix: it changes two lines in
+  the game's `Data/projectchat.client.json` and keeps a copy of the old file. The next start
+  updates the game.
+- **TVs play live streams** (Twitch, YouTube live). A live TV stops for about 3 seconds right
+  after it starts, and a Twitch ad shows a grey or garbled picture until the stream comes back.
+- **Long videos play.** A video starts within a few seconds and plays while it downloads, so a
+  long one no longer says "video unavailable" after 45 seconds.
+- **TVs no longer stop for good.** A TV lookup that was cut off (the game closed during it, or it
+  took too long) left a folder behind, and from then on every TV said "video unavailable". The
+  patch now deletes that folder by itself while you play.
+- **TV and WASD fixes work with game builds .326 and .355.** These game updates changed code both
+  fixes need; the fixes find it again.
 
 See the [README](https://github.com/kinragiez/m3dr-unix-patcher#readme) for details.
 
