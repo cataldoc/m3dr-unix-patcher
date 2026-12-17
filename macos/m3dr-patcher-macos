@@ -1372,7 +1372,7 @@ apply_patches() {
         [ -d "$wow" ] && [ -f "$DXVK_DIR/x32/$f.dll" ] && install_file "$DXVK_DIR/x32/$f.dll" "$wow/$f.dll"
     done
     # The game is 64-bit, so the 64-bit registry view, said explicitly.
-    tool reg-file --out "$PREFIX/drive_c/m3dr-patch.reg" --helper "$(helper_command)"
+    tool reg-file --out "$PREFIX/drive_c/m3dr-patch.reg" --helper "$(helper_command)" --prefix "$PREFIX"
     wine_in reg import 'C:\m3dr-patch.reg' /reg:64 >/dev/null 2>&1 || die "couldn't write the Wine registry"
     wineserver_wait
     rm -f "$PREFIX/drive_c/m3dr-patch.reg"
@@ -1611,6 +1611,11 @@ check_prefix() {
     else bad "the TV download helper is missing: $helper"; fi
     if grep -aqi 'AppDefaults\\\\Match3D Reborn.exe' "$PREFIX/user.reg"; then ok "launcher set to Windows 8.1"
     else bad "the launcher isn't set to Windows 8.1 (it crashes on a missing user32 function)"; fi
+    case "$(tool tick-font --prefix "$PREFIX")" in
+        ok) ok "the launcher's checkbox can show its tick (fonts added to Wine's Tahoma)" ;;
+        nofont) warn "no font with the launcher checkbox's tick was found, so \"Play automatically after updating\" always looks unticked" ;;
+        *) warn "the launcher's \"Play automatically after updating\" box never shows its tick (Wine's font lacks it). Run: bash m3dr-patcher-macos update" ;;
+    esac
     for l in "$PREFIX"/dosdevices/?:; do
         [ -L "$l" ] || continue
         case "${l##*/}" in c: | z:) continue ;; esac

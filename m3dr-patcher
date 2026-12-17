@@ -1164,7 +1164,7 @@ apply_patches() {  # apply_patches WINE_BIN PREFIX [legacy]
     # The game is 64-bit, so the 64-bit registry view, said explicitly: Wine
     # 8.3's "wine" runs the 32-bit reg.exe. Patch 1.0 wrote its keys to the
     # 32-bit view, where the game never saw them; the file clears that copy.
-    tool reg-file --out "$pfx/drive_c/m3dr-patch.reg" --helper "$(helper_command)"
+    tool reg-file --out "$pfx/drive_c/m3dr-patch.reg" --helper "$(helper_command)" --prefix "$pfx"
     wine_in "$bin" "$pfx" reg import 'C:\m3dr-patch.reg' /reg:64 >/dev/null 2>&1 || die "couldn't write the Wine registry"
     wine_in "$(dirname "$bin")/wineserver" "$pfx" -w
     rm -f "$pfx/drive_c/m3dr-patch.reg"
@@ -1177,7 +1177,7 @@ remove_patches() {  # remove_patches WINE_BIN PREFIX (WINE_BIN "": only the file
     local bin="$1" pfx="$2"
     wait_prefix_free "$pfx"
     if [ -n "$bin" ]; then
-        tool reg-file --uninstall --out "$pfx/drive_c/m3dr-patch.reg"
+        tool reg-file --uninstall --prefix "$pfx" --out "$pfx/drive_c/m3dr-patch.reg"
         # Both registry views (patch 1.0 wrote to the 32-bit one).
         wine_in "$bin" "$pfx" reg import 'C:\m3dr-patch.reg' /reg:64 >/dev/null 2>&1 || warn "couldn't clean the Wine registry"
         wine_in "$(dirname "$bin")/wineserver" "$pfx" -w
@@ -1258,6 +1258,11 @@ check_prefix() {  # check_prefix PREFIX GAME_FOLDER ROUTE
     else bad "the TV download helper is missing: $helper"; fi
     if grep -aqi 'AppDefaults\\\\Match3D Reborn.exe' "$pfx/user.reg"; then ok "launcher set to Windows 8.1"
     else bad "the launcher isn't set to Windows 8.1 (it crashes on a missing user32 function)"; fi
+    case "$(tool tick-font --prefix "$pfx")" in
+        ok) ok "the launcher's checkbox can show its tick (fonts added to Wine's Tahoma)" ;;
+        nofont) warn "no font with the launcher checkbox's tick is installed, so \"Play automatically after updating\" always looks unticked: install the DejaVu fonts (fonts-dejavu-core, dejavu-sans-fonts or ttf-dejavu)" ;;
+        *) warn "the launcher's \"Play automatically after updating\" box never shows its tick (Wine's font lacks it). Run: m3dr-patcher update" ;;
+    esac
     for l in "$pfx"/dosdevices/?:; do
         [ -L "$l" ] || continue
         case "${l##*/}" in c: | z:) continue ;; esac

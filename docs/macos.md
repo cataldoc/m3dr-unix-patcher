@@ -350,6 +350,7 @@ Parallels 27 have dropped Intel *(verified)*.
 | `ncrypt.dll` (only for Wine 8.3) | not needed: Wine 11.23 has what it added *(verified on Linux)* | not needed |
 | `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`, `DOTNET_EnableWriteXorExecute=0` | set by the launcher | not needed |
 | Launcher reports Windows 8.1 | the same registry setting | not needed |
+| Fonts added to Tahoma's font link (the launcher's checkbox tick) | the same registry setting; Wine takes the tick from Apple Symbols or Arial Unicode MS *(not tested on a Mac)* | not needed |
 | Game folder on a drive letter other than Z: | the same `dosdevices` link | not needed |
 | DXVK 2.6.2 | DXVK-macOS 1.10.3 instead | not needed |
 | `rebornmf.dll` WinRT→MF switch for AVPro, WASD fixes | the same DLL (in-memory patches, Windows code) | not needed |

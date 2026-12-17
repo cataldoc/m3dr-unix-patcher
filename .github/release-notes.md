@@ -37,6 +37,10 @@ added to the Mac, and nothing changes before you click **Set up**. Later, the ap
 - **TVs no longer stop for good.** A TV lookup that was cut off (the game closed during it, or it
   took too long) left a folder behind, and from then on every TV said "video unavailable". The
   patch now deletes that folder by itself while you play.
+- **The launcher's "Play automatically after updating" box shows its tick.** The box always worked,
+  but under Wine it looked empty whether it was on or off. The patch adds fonts that have the tick
+  to Wine's font fallback (on Linux, DejaVu Sans, Noto Sans Symbols2 or FreeSans needs to be
+  installed; most systems have one).
 - **TV and WASD fixes work with game builds .326 and .355.** These game updates changed code both
   fixes need; the fixes find it again.
 

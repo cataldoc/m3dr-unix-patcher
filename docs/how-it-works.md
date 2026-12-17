@@ -77,11 +77,12 @@ can still update itself.
 | Launcher reports Windows 8.1 (`AppDefaults\Match3D Reborn.exe`) | WinForms otherwise calls `user32.GetThreadDpiHostingBehavior`, which Wine 8.3 lacks |
 | `mscoree` stays enabled | Wine's loader needs it for the launcher's IL-only assemblies; without it the launcher dies with `0xe0434352` (seen on Wine 11.23). The patcher turns it off only for its own `wineboot` and `reg` runs, which skips Wine's Mono prompt |
 | A drive letter for the folder that holds the game | from `Z:\` the updater refuses: "Update paths cannot cross symbolic links or junctions" |
+| Fonts added to Tahoma's font link (`FontLink\SystemLink`) | the launcher draws its **Play automatically after updating** box as the characters ☐ and ☑ in Segoe UI. Wine has no Segoe UI and uses its Tahoma, which has neither character, so the box looks empty whether it's on or off (the click still works). The patcher adds DejaVu Sans, Noto Sans Symbols2, FreeSans, Apple Symbols and Arial Unicode MS to the end of Tahoma's list, and Wine takes the missing characters from the first one that's installed. `uninstall` takes them out again; Wine rewrites the list when the code page or DPI changes, and `update` adds them back |
 | DXVK 2.6.2 | Direct3D 11 over Vulkan. The patcher installs it into Lutris's runtime folder if Lutris doesn't have it |
 
 The first three were needed on Wine 8.3. They were also set in every Wine 11.23 test, where they're
 harmless; whether 11.23 still needs them wasn't tested. The environment variables and DXVK version
-are in the Lutris entry. The Windows version and the drive letter are in the prefix.
+are in the Lutris entry. The Windows version, the font link and the drive letter are in the prefix.
 
 ## 4. TVs never play
 

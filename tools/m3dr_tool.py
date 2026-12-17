@@ -8,8 +8,10 @@
   lutris-check  --games DIR --configpath C       problems in an entry's config
   lutris-set    --games DIR --configpath C ...   moves an entry to the patch's Wine, fixes its settings
   runtime       --game-dir D [--manifest M]      checks the game build the patches expect
-  reg-file      --out F [--helper CMD] [--uninstall]   registry changes for the prefix
+  reg-file      --out F [--helper CMD] [--prefix P] [--uninstall]   registry changes for the prefix
+                                                 (with --prefix: also the launcher checkbox's fonts)
   tv-handlers   --prefix P                       are the TV video handlers registered (64-bit view)
+  tick-font     --prefix P                       can the launcher's checkbox show its tick
   log-summary   --prefix P                       what the last game session logged
   find-game     [--folders-in D] DIR...          game ZIPs (and folders) in DIRs, full game or launcher only
   game-zip-url  [--offline]                      size and link of the full game's ZIP
@@ -1009,6 +1011,85 @@ def reg_escape(s):
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
+# The launcher draws its "Play automatically after updating" box as the text
+# characters U+2610 (off) and U+2611 (on) in "Segoe UI". Wine has no Segoe UI,
+# so GDI+ uses Wine's Tahoma, which has neither character: both states look
+# like the same empty box. Wine fills characters a font lacks from the fonts in
+# its font link (this key, "FILE,FAMILY" entries), so the patch adds fonts that
+# have them to Tahoma's list: Linux ones first, then Mac ones. Wine skips the
+# ones that aren't installed.
+FONT_LINK_KEY = r"Software\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink"
+TICK_FONTS = ["DejaVuSans.ttf,DejaVu Sans", "NotoSansSymbols2-Regular.ttf,Noto Sans Symbols2",
+              "FreeSans.ttf,FreeSans", "Apple Symbols.ttf,Apple Symbols", "Arial Unicode.ttf,Arial Unicode MS"]
+MAC_FONT_DIRS = ["/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts"]
+
+
+def wine_reg_string(path, key, name):
+    """A string value (str, str(2) or str(7)) from a Wine registry file such as
+    system.reg, unescaped (a list's strings end in NUL characters), or None."""
+    want = key.lower()
+    inside = False
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if line.startswith("["):
+                inside = line[1:line.find("]")].replace("\\\\", "\\").lower() == want
+            elif inside:
+                m = re.match(r'"((?:[^"\\]|\\.)*)"=str(?:\([27]\))?:"(.*)"\s*$', line)
+                if m and m.group(1).lower() == name.lower():
+                    return re.sub(r'\\(x[0-9a-fA-F]{1,4}|[0-7]{1,3}|.)', lambda e: (
+                        chr(int(e.group(1)[1:], 16)) if e.group(1)[0] == "x" else
+                        chr(int(e.group(1), 8)) if e.group(1)[0] in "01234567" else
+                        {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+                         "e": "\x1b"}.get(e.group(1), e.group(1))), m.group(2))
+    return None
+
+
+def tahoma_link(prefix):
+    """The "FILE,FAMILY" entries of Tahoma's font link in the prefix ([] if none)."""
+    value = wine_reg_string(os.path.join(prefix, "system.reg"), FONT_LINK_KEY, "Tahoma")
+    return [e for e in (value or "").split("\0") if e]
+
+
+def tick_font_lines(prefix, uninstall):
+    """.reg lines that add TICK_FONTS to the end of Tahoma's font link, or take
+    them out again; none when there's nothing to change. Wine writes that list
+    itself when a prefix is made (and again when the code page or DPI
+    changes), so the prefix's own list is kept and only ours are added."""
+    try:
+        entries = tahoma_link(prefix)
+    except OSError:
+        return []
+    ours = {e.lower() for e in TICK_FONTS}
+    new = [e for e in entries if e.lower() not in ours] + ([] if uninstall else TICK_FONTS)
+    if new == entries:
+        return []
+    data = "hex(7):" + ",".join("%02x" % b for b in ("\0".join(new) + "\0\0").encode("utf-16-le")) if new else "-"
+    return [f"[HKEY_LOCAL_MACHINE\\{FONT_LINK_KEY}]", f'"Tahoma"={data}', ""]
+
+
+def tick_font(args):
+    """ok, missing (Tahoma's font link lacks the fonts) or nofont (none of the
+    fonts is installed, as far as fontconfig or the Mac's font folders tell)."""
+    try:
+        entries = {e.lower() for e in tahoma_link(args.prefix)}
+    except OSError:
+        entries = set()
+    if not all(e.lower() in entries for e in TICK_FONTS):
+        print("missing")
+        return
+    files = {e.split(",")[0].lower() for e in TICK_FONTS}
+    if sys.platform == "darwin":
+        have = {n.lower() for d in MAC_FONT_DIRS if os.path.isdir(d) for n in os.listdir(d)}
+    else:
+        try:
+            out = subprocess.run(["fc-list", "--format", "%{file}\n"], capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.SubprocessError):
+            print("ok")  # can't tell
+            return
+        have = {os.path.basename(p).lower() for p in out.splitlines()}
+    print("ok" if files & have else "nofont")
+
+
 def reg_file(args):
     """The .reg file that registers the TV handlers, or (--uninstall) removes
     them. Import it with "reg import FILE /reg:64": the paths below then name
@@ -1044,6 +1125,8 @@ def reg_file(args):
         # (missing in Wine 8.3) unless the launcher sees Windows 8.1. Kept on
         # Wine 11.23, where it was tested that way.
         lines += ["[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\Match3D Reborn.exe]", '"Version"="win81"', ""]
+    if args.prefix:
+        lines += tick_font_lines(args.prefix, args.uninstall)
     with open(args.out, "w", encoding="utf-16") as f:  # UTF-16 with BOM, like regedit
         f.write("\r\n".join(lines) + "\r\n")
 
@@ -1247,8 +1330,9 @@ def main():
     s = sub.add_parser("runtime"); s.add_argument("--game-dir", required=True); s.add_argument("--manifest")
     s.set_defaults(fn=runtime)
     s = sub.add_parser("reg-file"); s.add_argument("--out", required=True); s.add_argument("--helper", default="")
-    s.add_argument("--uninstall", action="store_true"); s.set_defaults(fn=reg_file)
+    s.add_argument("--prefix", default=""); s.add_argument("--uninstall", action="store_true"); s.set_defaults(fn=reg_file)
     s = sub.add_parser("tv-handlers"); s.add_argument("--prefix", required=True); s.set_defaults(fn=tv_handlers)
+    s = sub.add_parser("tick-font"); s.add_argument("--prefix", required=True); s.set_defaults(fn=tick_font)
     s = sub.add_parser("log-summary"); s.add_argument("--prefix", required=True)
     s.add_argument("--native-seeking", action="store_true"); s.set_defaults(fn=log_summary)
     s = sub.add_parser("find-game"); s.add_argument("dirs", nargs="+"); s.add_argument("--folders-in", default="")

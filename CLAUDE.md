@@ -22,13 +22,13 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   the same function.
 - `tools/m3dr_tool.py`: its helper (Python standard library; PyYAML if present). Subcommands:
   `lutris-paths`, `lutris-find`, `lutris-add`, `lutris-remove`, `lutris-check`, `lutris-set`
-  (updates an existing entry's config), `runtime`, `reg-file`, `tv-handlers` (reads the prefix's
-  registry), `log-summary`, `vercmp`, and for getting the game (both patchers; it runs after
-  `get_patch`): `find-game` (full game or launcher-only ZIPs and folders), `game-zip-url` (the
-  full game's link, from the newest launcher on the update server), `free-space`, `unpack-game`,
-  and `update-channel` (moves a game stuck on version 303 to the current update server). Run
-  `python3 tools/m3dr_tool.py -h`. [docs/how-it-works.md](docs/how-it-works.md) sections 8 and 9
-  explain the last five.
+  (updates an existing entry's config), `runtime`, `reg-file`, `tv-handlers` and `tick-font`
+  (read the prefix's registry), `log-summary`, `vercmp`, and for getting the game (both
+  patchers; it runs after `get_patch`): `find-game` (full game or launcher-only ZIPs and
+  folders), `game-zip-url` (the full game's link, from the newest launcher on the update server),
+  `free-space`, `unpack-game`, and `update-channel` (moves a game stuck on version 303 to the
+  current update server). Run `python3 tools/m3dr_tool.py -h`.
+  [docs/how-it-works.md](docs/how-it-works.md) sections 8 and 9 explain the last five.
 - `tools/build.sh`: builds `ntdll.dll` and `mmdevapi.dll` from the Wine source (downloaded into
   `cache/`, which is git-ignored), `rebornmf.dll` and `ncrypt.dll` with MinGW, and packs
   `dist/m3dr-linux-patch.tar.gz` (what the patcher downloads from the latest release). The packed
