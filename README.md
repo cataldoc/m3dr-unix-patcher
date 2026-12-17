@@ -92,7 +92,9 @@ It does these steps for you, and asks before each bigger one:
 
 It never changes the game's own files, with one exception that it asks about first: a game stuck
 on version 303 gets the developers' own fix for that (see
-[If something goes wrong](#if-something-goes-wrong)) *(not released yet)*.
+[If something goes wrong](#if-something-goes-wrong)) *(not released yet)*. While you play, the
+patch also deletes the temporary files a cut-off TV lookup leaves in the game's hidden `.local`
+folder, because they stop every TV *(not released yet)*.
 
 ## How the fixes work
 
@@ -147,6 +149,7 @@ how many TV links played.
    | The game stays on version 303 and never updates | The game still asks the developers' old update server for updates. Paste the install line again and let it fix the problems. After you say yes, it makes the developers' own fix: it changes two lines in the game's `Data/projectchat.client.json` and keeps a copy of the old file. The next start updates the game *(not released yet)*. |
    | The game freezes before its window appears | Run `./m3dr-patcher update`. Lutris probably isn't using the patch's Wine (`wine-11.23-amd64-m3dr`) for the game any more. |
    | TVs show the link but stay black, or say "video unavailable" | Wait a little: a TV starts once its video is downloaded, from a few seconds up to a minute for a long one. A video that takes longer than 45 seconds to download shows "video unavailable", and live streams (Twitch, YouTube live) don't work in the current version. The next one plays both, and starts a video within a few seconds while it downloads *(not released yet)*. If no TV ever plays, the patcher's check lists what's missing. |
+   | **Every** TV says "video unavailable", whatever the link | A TV lookup that was cut off (the game closed during it, or it took longer than 45 seconds) left a folder behind, and the game's launcher won't look up any link while it's there. Close the game. In the game folder, open the hidden folder `.local/tv-tools-cache/extract-312` (Ctrl+H shows hidden folders in most file managers) and delete the folder whose name starts with `_ME` and ends in `.tmp`. The next patch version deletes it by itself *(not released yet)*. |
    | The launcher closes with error 0xe0434352 | In Lutris, open the game's Wine options and remove the DLL override for `mscoree`. |
    | The launcher shows a crypto or update error | Run `./m3dr-patcher update`. |
    | "Match3D Reborn is running" during an update | Close the game and its launcher first. |
@@ -325,6 +328,12 @@ part to include your latest session.
 - **A TV says "video unavailable"** with a long video: the game gives up on a TV after 45 seconds,
   and the current patch first downloads the whole video. The next patch version plays a video
   while it downloads *(not released yet)*.
+- **Every TV says "video unavailable"**, whatever the link: the launcher looks up each TV link
+  with the game's own yt-dlp, which unpacks itself into a folder in
+  `<game>/.local/tv-tools-cache/extract-312`. Under Wine that folder is called `_ME….tmp`, not
+  `_MEI…` as on Windows. When a lookup is cut off, the folder stays, and the launcher refuses every
+  later lookup until it's gone. Delete it while the game is closed. The next patch version deletes
+  it by itself as soon as no lookup is running *(not released yet)*.
 - **"Match3D Reborn is running"** during `update` or `uninstall`: replacing the DLLs while the
   game runs could crash it, so the patcher waits.
 
@@ -423,7 +432,7 @@ Releases are built by GitHub Actions when a `v*` tag is pushed (see
 | `tools/m3dr_tool.py` | its helper: Lutris database and config, game-file checks, registry file, log summary, finding, downloading and unpacking the game, the update server switch (Python standard library only) |
 | `tools/build.sh` | builds the DLLs and the patch archive |
 | `manifest.json` | Wine, Wine source and DXVK downloads with checksums, and the game builds the patch was tested with |
-| `src/rebornmf/` | `rebornmf.dll`: TV backend switch, http/HLS, picture bridge, seeking, WASD fixes, texture size. `tests/` has small Windows test programs |
+| `src/rebornmf/` | `rebornmf.dll`: TV backend switch, http/HLS, picture bridge, seeking, clearing what cut-off TV lookups leave, WASD fixes, texture size. `tests/` has small Windows test programs |
 | `src/ntdll/` | the changes to Wine 11.23's `ntdll`: skip `GameAssembly.dll`'s TLS callbacks, map big DLLs from page-aligned copies (LGPL-2.1-or-later, see `COPYING.LIB`) |
 | `src/mmdevapi/` | the change to Wine 11.23's `mmdevapi` that follows the default sound output when it changes, for the Mac (LGPL-2.1-or-later, see `COPYING.LIB`) |
 | `src/ncrypt/` | `ncrypt.dll`: Wine 11.23's ncrypt as a native DLL, only for entries still on Wine 8.3 (LGPL-2.1-or-later, see `COPYING.LIB`) |

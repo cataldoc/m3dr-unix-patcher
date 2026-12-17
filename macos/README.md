@@ -104,7 +104,9 @@ Everything except Rosetta stays in your home folder, and Python, ffmpeg, Wine an
 The game's own files are never changed, with one exception that the setup asks about first: a
 game stuck on version 303 gets the developers' own fix for that. The setup changes two lines in
 the game's `Data/projectchat.client.json` and keeps a copy of the old file; the game then updates
-itself *(not released yet)*.
+itself *(not released yet)*. While you play, the patch also deletes the temporary files a cut-off
+TV lookup leaves in the game's hidden `.local` folder, because they stop every TV *(not released
+yet)*.
 
 Fixes only the Mac needs:
 
@@ -125,6 +127,12 @@ Mac, such as Boot Camp or Parallels Desktop.
 - **The game stutters**, most of all in busy rooms and on Macs with 8 GB. The game needs more
   memory than such a Mac has, so macOS keeps moving parts of it out of the way. Quitting other
   apps helps.
+- **Every TV says "video unavailable"**, whatever the link: a TV lookup that was cut off (the game
+  closed during it, or it took longer than 45 seconds) left a folder behind, and the game's
+  launcher won't look up any link while it's there. Quit the game. In Finder, open the game
+  folder, press Cmd+Shift+. to show hidden folders, open `.local/tv-tools-cache/extract-312` and
+  delete the folder whose name starts with `_ME` and ends in `.tmp`. The next version deletes it
+  by itself *(not released yet)*.
 - **Wine's other graphics mode** (OpenGL) doesn't work: the game stops with a graphics error.
 
 ## If something goes wrong

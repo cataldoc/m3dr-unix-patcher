@@ -1026,6 +1026,14 @@ def log_summary(args):
     failed = len(re.findall(r"rebornmf: failed http", text))
     if opened:
         print(f"INFO TV links opened: {opened}, ready to play: {ready}, failed: {failed}")
+    cleared = re.findall(r"tv lookups: deleted (\S+), left by a cut-off", text)
+    if cleared:
+        print(f"OK   TV lookups: deleted {len(cleared)} folder(s) a cut-off lookup left behind "
+              "(they made every TV say \"video unavailable\")")
+    if has("tv lookups: could not delete"):
+        print("WARN TV lookups: a folder a cut-off lookup left behind couldn't be deleted, so every TV says "
+              "\"video unavailable\"; close the game and delete the _ME*.tmp folder in the game folder's "
+              ".local/tv-tools-cache/extract-312")
     timeouts = len(re.findall(r"no reply from helper", text))
     unreachable = len(re.findall(r"helper not reachable", text))
     if has("could not start helper"):

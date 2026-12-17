@@ -114,7 +114,9 @@ Questions and progress come as Mac dialogs through `osascript`; `--no-gui` asks 
 instead. Commands: `install`, `run`, `check`, `update`, `renderer`, `uninstall`, `report` (see
 `bash m3dr-patcher-macos help`). It never changes the game folder (except for the switch of a
 game stuck on version 303 to the current update server, after asking, as on Linux: see
-[how-it-works.md](how-it-works.md#9-games-stuck-on-version-303); not released yet), and it doesn't change a file
+[how-it-works.md](how-it-works.md#9-games-stuck-on-version-303); not released yet, and the DLL deleting what a
+cut-off TV lookup leaves in `.local`: [how-it-works.md](how-it-works.md#4-tvs-never-play), also not
+released yet), and it doesn't change a file
 in the prefix while the game runs: it checks the lock the prefix's wineserver holds in
 `/tmp/.wine-<uid>/server-<device>-<inode>/`, because macOS has no `/proc` to look for the game's
 processes.

@@ -106,7 +106,9 @@ MediaFoundation's first `file:` and `http:`/`https:` scheme handler, in the 64-b
 chosen to sort first: `{1c6f0a8e-...}` before Wine's `{477ec299-...}` for `file:`, and
 `{268a16b7-...}` before Wine 11's `{44cb442b-...}` for `http:`/`https:`. (Patch 1.0 used
 `{5b1f2c3e-...}`, which sorts after Wine 11's handler, and wrote it to the 32-bit view on Wine 8.3,
-where the game never looked; the patcher removes both.) Nothing in the game folder is changed.
+where the game never looked; the patcher removes both.) Nothing in the game folder is changed,
+except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below, *not released
+yet*).
 
 - **Backend switch** (`rebornmf.c`). The `file:` handler passes every request on to Wine's own
   handler, but it makes the game load the DLL. Inside the game process the DLL waits for
@@ -186,6 +188,22 @@ where the game never looked; the patcher removes both.) Nothing in the game fold
   engine first and stays off if it doesn't match. On Wine 11.23 it stays off ("seeking not added"),
   as it should: that media engine seeks by itself. The one difference there is that joining a room
   whose video has finished shows the first frame instead of the last.
+- **Cut-off lookups** (`tvscratch.c`; *not released yet*). Since build 312 the launcher looks up
+  each TV link itself with the game's `Data/MediaTools/yt-dlp.exe`, with `TMP` set to
+  `<game>/.local/tv-tools-cache/extract-312` (`%LOCALAPPDATA%\Match3DReborn-TV312\extract-312`
+  when the game's path is long). yt-dlp is a PyInstaller program: it unpacks itself into a new
+  folder there and deletes it when it exits. Before each lookup the launcher (`TvRunner312` in
+  `Match3D.Runtime.dll`) deletes leftover folders named the way Windows names them, `_MEI` and
+  digits, and refuses to run while anything else is there. Its local server then answers the game
+  with 502 and the TV says "video unavailable". Wine's `GetTempFileName` names the folder `_ME`, up
+  to 4 hex digits and `.tmp` instead. When a lookup is cut off (the launcher stops yt-dlp after 45
+  seconds, or the game closes during one), that folder stays, and from then on every TV link
+  fails, in every session, until it's deleted *(seen: one cut-off lookup stopped every TV for
+  three days)*. In the game process the DLL looks for such folders every 2 seconds. When it finds
+  one, it opens the launcher's lock, `extract-312.lock`, without sharing, as the launcher does
+  for as long as a lookup runs, so it never touches a running lookup. It deletes the folder,
+  without following links, and closes the lock. The log says `tv lookups: deleted _MEFF51.tmp`.
+  After a failed lookup the launcher refuses the same link for 60 seconds.
 
 Limits: a TV starts once its whole video is downloaded (usually a few seconds, up to a minute for
 a long video), and a video that takes longer than 45 seconds to download, or a live stream, doesn't
@@ -363,6 +381,7 @@ itself anyway. Players have made the same two changes by hand, and the game then
 | Page-aligned copies of the game's big DLLs | `<prefix>/drive_c/ProgramData/m3dr-dll-cache/`, made when the game first loads them (section 6) |
 | Patch files and TV helper | `~/.local/share/m3dr-linux-patcher/` |
 | The game, when the patcher downloads it *(not released yet)* | the ZIP in `~/Downloads` (deleted after unpacking if you say yes), the game in `~/Games/Match3D-Reborn` by default |
+| Leftovers of cut-off TV lookups *(not released yet)* | deleted by `rebornmf.dll` while the game runs: `_ME*.tmp` folders in `<game folder>/.local/tv-tools-cache/extract-312/` (section 4) |
 | A game stuck on version 303 *(not released yet)* | `<game folder>/Data/projectchat.client.json`, after asking, with a copy as `projectchat.client.json.before-m3dr-update-channel` (section 9) |
 
 `<Lutris data>` is `~/.local/share/lutris` (Flatpak: `~/.var/app/net.lutris.Lutris/data/lutris`).

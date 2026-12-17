@@ -592,6 +592,7 @@ static void maybe_start_patch(void)
     if ((thread = CreateThread(NULL, 0, patch_thread, NULL, 0, NULL))) CloseHandle(thread);
     else log_msg("tv patch: could not start thread (error %lu)", GetLastError());
     RebornTextureLimitInstall();  /* texlimit.c */
+    RebornTvScratchInstall();     /* tvscratch.c: leftovers of cut-off TV lookups */
     /* AVPro's frames reach Unity through a shared texture, which DXVK can't
        create on Wine 8.3 (see d3dbridge.c). */
     RebornBridgeInstall();
