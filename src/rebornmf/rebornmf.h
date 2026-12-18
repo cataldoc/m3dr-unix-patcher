@@ -13,7 +13,10 @@ int RebornTvScratchSweep(void);
 BOOL readable(const BYTE *start, SIZE_T size);
 struct IMFByteStream;
 struct IMFMediaSource;
-HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, BOOL video, struct IMFByteStream **out);
+HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, BOOL video, const WCHAR *url,
+                               struct IMFByteStream **out);
+BOOL RebornLiveRestartPending(void);
+BOOL RebornLiveRestartWanted(const WCHAR *url);
 BOOL RebornLiveSourceMark(struct IMFMediaSource *source, struct IMFByteStream *stream);
 
 #endif

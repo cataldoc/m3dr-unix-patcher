@@ -301,7 +301,7 @@ static HRESULT open_file(struct op *op, const WCHAR *path, const char *live_id, 
 
     /* A live recording or a download is still growing (livestream.c); the
        resolver picks the MP4 handler by the path's extension. */
-    if (*live_id) hr = RebornLiveStreamCreate(path, live_id, helper_port(), video, &stream);
+    if (*live_id) hr = RebornLiveStreamCreate(path, live_id, helper_port(), video, op->url, &stream);
     else hr = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, path, &stream);
     if (FAILED(hr)) return hr;
     if (SUCCEEDED(IMFByteStream_QueryInterface(stream, &IID_IMFAttributes, (void **)&attrs)))

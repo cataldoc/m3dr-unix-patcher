@@ -43,9 +43,11 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   SHA-256, and `tested_runtime`, the game builds the patch was tested with.
 - `src/rebornmf/`: `rebornmf.c` (scheme handlers, TV backend switch, http via the helper),
   `d3dbridge.c` (shared-texture bridge, with its own keyed mutex where DXVK-macOS has none; media
-  engine hooks: seeking, and restarting a live stream when AVPro asks), `wasd.c` (WASD fixes),
-  `texlimit.c` (Unity's texture limit from `REBORN_TEXTURE_LIMIT`), `livestream.c` (plays a live
-  stream's growing recording and marks Wine's media source as live, or a video's growing
+  engine hooks: seeking, and restarting a live stream when AVPro asks or after a Twitch ad,
+  keeping AVPro's picture size and scaling the stream into it after that),
+  `wasd.c` (WASD fixes), `texlimit.c` (Unity's texture limit from `REBORN_TEXTURE_LIMIT`),
+  `livestream.c` (plays a live stream's growing recording and marks Wine's media source as
+  live, or a video's growing
   download), `tvscratch.c` (deletes the `_ME*.tmp` folders a cut-off TV lookup leaves in the
   launcher's yt-dlp folder, which stop every later lookup). `tests/` holds small Windows programs
   that exercise the DLL under Wine:
@@ -74,6 +76,7 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   on Wine 8.3. LGPL; don't change `main.c`.
 - `tv/reborn_tv_helper.py`: localhost helper that downloads a TV URL with ffmpeg and remuxes it
   to MP4, or records a live stream or an HLS video into a growing file while the DLL plays it.
+  A Twitch stream goes through `TwitchFeed`, a copy of its playlist without the ads.
 - `macos/m3dr-patcher-macos`: the Mac patcher. It uses the same patch, Gcenx's Wine 11.23 for macOS
   and DXVK-macOS, and writes its own prefix, launcher and apps instead of a Lutris entry.
   It asks in Mac windows (`osascript`; `gui_dialog`, `gui_bg` for windows that stay open while it
@@ -188,7 +191,7 @@ use a `PATH` without `ffmpeg` in it.
 | The WASD code patterns at the top of `wasd.c` (`move_layouts[]`, `slot_info[]`, `FLAG_FN`, `STOP_HEAD`, `STOP_AFTER`) | `WASD_LAYOUTS`, `WASD_SLOTS`, the other `WASD_*` and `wasd_sites` in `tools/m3dr_tool.py` |
 | The videoApi site in `rebornmf.c` (`match_site`, `parse_store`, `parse_xor_self`) | `TV_SITE`, `tv_site`, `tv_store` and `tv_xor_self` in `tools/m3dr_tool.py` |
 | A log message in the DLL | the parser in `log_summary` in `tools/m3dr_tool.py` |
-| The helper's replies (`/prepare` with `&live=1&grow=1` answering `LIVE <id> <path>` or `GROW <id> <seconds> <path>`, `/hold` sending `end`) | `prepare()` in `rebornmf.c` and the hold thread in `livestream.c` (installs update both together; the patchers stop a running helper) |
+| The helper's replies (`/prepare` with `&live=1&grow=1` answering `LIVE <id> <path>` or `GROW <id> <seconds> <path>`, `/hold` sending `end`, `wait` during a Twitch ad break and `restart` after an ad a TV started with) | `prepare()` in `rebornmf.c`, the hold thread in `livestream.c` and `restart_live` in `d3dbridge.c` (installs update both together; the patchers stop a running helper) |
 | The launcher's yt-dlp folder (`TvRunner312` in `Match3D.Runtime.dll`: `extract-312`, `extract-312.lock`, `Match3DReborn-TV312`, the `_MEI` names it accepts) | `tvscratch.c` and section 4 of [docs/how-it-works.md](docs/how-it-works.md). After a launcher update, check that `strings -el Match3D.Runtime.dll` still has `extract-312`: another number means the launcher moved its folder |
 | The CLSIDs in `rebornmf.c` | `HTTP_CLSID` / `FILE_CLSID` in `tools/m3dr_tool.py`; a replaced CLSID goes into `OLD_HTTP_CLSIDS` so installs and uninstalls remove it |
 | Wine version | `manifest.json`: `wine` (URL and SHA-256), `ntdll` (`wine_version`, source URL and SHA-256) and `mmdevapi` (`wine_version`); check that the diffs in `src/ntdll/` and `src/mmdevapi/follow-default-device.diff` still apply; `WINE_LIBS` and `WINE_LIB_PKGS` in `m3dr-patcher` (the Linux libraries the runner's `lib/wine/x86_64-unix/*.so` link to or load: `readelf -d`, `strings`); the version in `tools/build.sh`'s comment and in the docs; `MAC_WINE_*` in `macos/m3dr-patcher-macos` (the Mac Wine must be the same version as `ntdll.wine_version`) |

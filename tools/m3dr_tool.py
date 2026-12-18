@@ -1240,6 +1240,9 @@ def log_summary(args):
     # The player reloads a live stream right after it starts (hook_Load in
     # d3dbridge.c), which opens the link a second time; count each TV once.
     reloads = len(re.findall(r"rebornmf: player \d+: Load: reloading the live stream", text))
+    # A TV started during a Twitch ad opens its link again once the stream is
+    # on (livestream.c); that's another recording of the same stream.
+    reloads += len(re.findall(r"rebornmf: player \d+: the stream is on after a Twitch ad, opening it again", text))
     opened = max(len(re.findall(r"rebornmf: open http", text)) - reloads, 0)
     ready = max(len(re.findall(r"rebornmf: ready http", text)) - reloads, 0)
     failed = len(re.findall(r"rebornmf: failed http", text))

@@ -619,6 +619,15 @@ struct engine_info
     DWORD reload_since;
     int reloads;
     DWORD play_at;       /* when Play was last called */
+    DWORD restart_at;    /* when restart_live last opened the link again */
+    DWORD shown_cx, shown_cy;  /* the picture size AVPro opened the video with (GetNativeVideoSize) */
+    BOOL size_logged;    /* the size kept after a restart was logged */
+    UINT drawn_cx, drawn_cy;  /* AVPro's picture and rectangle after a restart, as last logged */
+    LONG drawn_right, drawn_bottom;
+    int drawn_logs;
+    BOOL scale_logged;   /* scaled_transfer's first use after a restart was logged */
+    IUnknown *scaled_surface;  /* scaled_transfer's last picture and frame */
+    LONGLONG scaled_pts;
 };
 static struct engine_info engines[64];
 static int engine_next_id = 1;
@@ -664,6 +673,7 @@ static HRESULT (STDMETHODCALLTYPE *orig_SetPlaybackRate)(IMFMediaEngine *, doubl
 static HRESULT (STDMETHODCALLTYPE *orig_SetSource)(IMFMediaEngine *, BSTR);
 static HRESULT (STDMETHODCALLTYPE *orig_Load)(IMFMediaEngine *);
 static HRESULT (STDMETHODCALLTYPE *orig_Shutdown)(IMFMediaEngine *);
+static HRESULT (STDMETHODCALLTYPE *orig_GetNativeVideoSize)(IMFMediaEngine *, DWORD *, DWORD *);
 static HRESULT (STDMETHODCALLTYPE *orig_SessionStart)(IMFMediaSession *, const GUID *, const PROPVARIANT *);
 
 static void log_state(IMFMediaEngine *engine, struct engine_info *e, const char *why)
@@ -694,7 +704,7 @@ static void notify(IMFMediaEngine *engine, DWORD event)
     if (cb) IMFMediaEngineNotify_EventNotify(cb, event, 0, 0);
 }
 
-static HRESULT STDMETHODCALLTYPE hook_TransferVideoFrame(IMFMediaEngine *engine, IUnknown *surface,
+static HRESULT transfer_frame(IMFMediaEngine *engine, IUnknown *surface,
         const MFVideoNormalizedRect *src_rect, const RECT *dst_rect, const MFARGB *color)
 {
     ID3D11Texture2D *tex;
@@ -739,6 +749,176 @@ static HRESULT STDMETHODCALLTYPE hook_TransferVideoFrame(IMFMediaEngine *engine,
         b->written = TRUE;
         LeaveCriticalSection(&b->cs);
     }
+    return hr;
+}
+
+/* A TV started during a Twitch ad shows the ad, whose picture size differs
+   from the stream's (Wine's player stops where it changes). Once the stream
+   is on, the helper asks for a restart (livestream.c): open the link again,
+   which makes a new recording that starts with the stream, as hook_Load does.
+   AVPro asks for every frame here, so the restart comes within a frame. */
+static void restart_live(IMFMediaEngine *engine)
+{
+    struct engine_info *e = engine_get(engine);
+    BSTR url = NULL;
+    BOOL play;
+
+    /* Not while the TV is still loading (a restart or AVPro's own Load): two
+       loads at once can leave Wine's engine on the older one, stuck. The
+       request waits for a later frame. */
+    if (IMFMediaEngine_GetReadyState(engine) < MF_MEDIA_ENGINE_READY_HAVE_METADATA ||
+        IMFMediaEngine_GetNetworkState(engine) != MF_MEDIA_ENGINE_NETWORK_IDLE) return;
+    EnterCriticalSection(&table_cs);
+    if (e->url) url = SysAllocString(e->url);
+    LeaveCriticalSection(&table_cs);
+    if (!url) return;
+    if (RebornLiveRestartWanted(url))
+    {
+        e->restart_at = GetTickCount() | 1;
+        e->drawn_logs = 0;
+        e->scale_logged = FALSE;
+        e->scaled_surface = NULL;
+        e->size_logged = FALSE;
+        play = !IMFMediaEngine_IsPaused(engine);
+        log_msg("player %d: the stream is on after a Twitch ad, opening it again (%s)", e->id,
+                play ? "playing when it's loaded" : "staying paused");
+        /* Wine's Play does nothing while an earlier Play still counts as
+           waiting (only Pause clears that), and the new video then never
+           starts: the TV keeps the ad's last frame (seen in game). AVPro
+           pauses before its Load too. */
+        if (play) orig_Pause(engine);
+        if (SUCCEEDED(orig_SetSource(engine, url)) && play) orig_Play(engine);
+    }
+    SysFreeString(url);
+}
+
+/* After a restart the stream can have another picture size than the ad AVPro
+   opened with (a Twitch ad is 1920x1080, the stream the game asks for
+   1280x720). So that AVPro has nothing to set up again, the TV keeps reporting
+   the size AVPro opened it with after a restart, and Wine scales the stream's
+   frames to it. */
+static HRESULT STDMETHODCALLTYPE hook_GetNativeVideoSize(IMFMediaEngine *engine, DWORD *cx, DWORD *cy)
+{
+    HRESULT hr = orig_GetNativeVideoSize(engine, cx, cy);
+    struct engine_info *e;
+
+    if (FAILED(hr) || !cx || !cy) return hr;
+    e = engine_get(engine);
+    if (!e->restart_at)
+    {
+        if (*cx && *cy) { e->shown_cx = *cx; e->shown_cy = *cy; }
+        return hr;
+    }
+    if (e->shown_cx && (*cx != e->shown_cx || *cy != e->shown_cy))
+    {
+        if (*cx && *cy && !e->size_logged)
+        {
+            e->size_logged = TRUE;
+            log_msg("player %d: after the restart, keeping AVPro's picture size %lux%lu for the stream's %lux%lu",
+                    e->id, e->shown_cx, e->shown_cy, *cx, *cy);
+        }
+        *cx = e->shown_cx;
+        *cy = e->shown_cy;
+    }
+    return hr;
+}
+
+/* Logs (a few times) where AVPro draws after a restart, for the next look. */
+static void log_restart_rect(IMFMediaEngine *engine, IUnknown *surface, const RECT *dst_rect)
+{
+    struct engine_info *e = engine_get(engine);
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D *tex;
+    RECT r = { 0 };
+
+    if (!e->restart_at || e->drawn_logs >= 4 || !surface ||
+        FAILED(IUnknown_QueryInterface(surface, &IID_ID3D11Texture2D, (void **)&tex))) return;
+    ID3D11Texture2D_GetDesc(tex, &desc);
+    ID3D11Texture2D_Release(tex);
+    if (dst_rect) r = *dst_rect;
+    if (desc.Width == e->drawn_cx && desc.Height == e->drawn_cy && r.right == e->drawn_right &&
+        r.bottom == e->drawn_bottom) return;
+    e->drawn_logs++;
+    e->drawn_cx = desc.Width;
+    e->drawn_cy = desc.Height;
+    e->drawn_right = r.right;
+    e->drawn_bottom = r.bottom;
+    log_msg("player %d: after the restart AVPro draws to %ld,%ld-%ld,%ld%s of its %ux%u picture", e->id,
+            r.left, r.top, r.right, r.bottom, dst_rect ? "" : " (all)", desc.Width, desc.Height);
+}
+
+/* Wine 11.23 copies a video frame that fits into AVPro's picture pixel for
+   pixel, unscaled (media_engine_transfer_d3d11); only a frame that doesn't fit
+   goes through its scaling shader. After a restart the stream's frames can be
+   smaller than AVPro's picture (whose size hook_GetNativeVideoSize keeps), and
+   they filled only its top left, the old picture the rest (seen with a made-up
+   stream). So this asks for a frame region s times the frame, with the target
+   rectangle s times the picture: the copy doesn't fit, and the shader draws
+   the whole frame over the whole picture. Only for the same shape of picture,
+   since the shader centers a different shape on the enlarged rectangle. Wine
+   reads such frames back through memory, so a frame AVPro already has isn't
+   drawn again. Returns FALSE when the normal transfer should run. */
+static BOOL scaled_transfer(IMFMediaEngine *engine, struct engine_info *e, IUnknown *surface,
+        const MFVideoNormalizedRect *src_rect, const RECT *dst_rect, const MFARGB *color, HRESULT *hr)
+{
+    D3D11_TEXTURE2D_DESC desc;
+    MFVideoNormalizedRect big_src;
+    ID3D11Texture2D *tex;
+    DWORD cx = 0, cy = 0;
+    LONGLONG pts = 0;
+    BOOL have_pts;
+    RECT big_dst;
+    float scale;
+
+    if (!surface || (src_rect && (src_rect->left || src_rect->top || src_rect->right != 1.0f ||
+                                  src_rect->bottom != 1.0f))) return FALSE;
+    if (FAILED(IUnknown_QueryInterface(surface, &IID_ID3D11Texture2D, (void **)&tex))) return FALSE;
+    ID3D11Texture2D_GetDesc(tex, &desc);
+    ID3D11Texture2D_Release(tex);
+    if (dst_rect && (dst_rect->left || dst_rect->top || dst_rect->right != (LONG)desc.Width ||
+                     dst_rect->bottom != (LONG)desc.Height)) return FALSE;
+    if (FAILED(orig_GetNativeVideoSize(engine, &cx, &cy)) || !cx || !cy) return FALSE;
+    if (cx == desc.Width && cy == desc.Height) return FALSE;
+    if (llabs((LONGLONG)cx * desc.Height - (LONGLONG)cy * desc.Width) * 50 > (LONGLONG)cx * desc.Height)
+        return FALSE;
+    have_pts = orig_OnVideoStreamTick(engine, &pts) == S_OK;
+    if (have_pts && e->scaled_surface == surface && pts == e->scaled_pts)
+    {
+        *hr = S_OK;
+        return TRUE;
+    }
+    scale = (float)(desc.Width + cx) / cx;
+    big_src.left = big_src.top = 0.0f;
+    big_src.right = big_src.bottom = scale;
+    SetRect(&big_dst, 0, 0, lroundf(desc.Width * scale), lroundf(desc.Height * scale));
+    if (!e->scale_logged)
+    {
+        e->scale_logged = TRUE;
+        log_msg("player %d: after the restart, scaling the stream's %lux%lu frames to AVPro's %ux%u picture",
+                e->id, cx, cy, desc.Width, desc.Height);
+    }
+    *hr = transfer_frame(engine, surface, &big_src, &big_dst, color);
+    e->scaled_surface = SUCCEEDED(*hr) && have_pts ? surface : NULL;
+    e->scaled_pts = pts;
+    return TRUE;
+}
+
+static HRESULT STDMETHODCALLTYPE hook_TransferVideoFrame(IMFMediaEngine *engine, IUnknown *surface,
+        const MFVideoNormalizedRect *src_rect, const RECT *dst_rect, const MFARGB *color)
+{
+    struct engine_info *e = engine_get(engine);
+    HRESULT hr;
+
+    /* While a restart loads, a frame request makes Wine set its frame texture
+       up again at the old video's size (it learns the new size only once the
+       new video is loaded) and keep it: the stream then filled only the top
+       left of the picture, the ad's last frame the rest (seen with a made-up
+       stream). AVPro keeps its last picture until the stream is loaded. */
+    if (e->restart_at && IMFMediaEngine_GetReadyState(engine) < MF_MEDIA_ENGINE_READY_HAVE_METADATA) return S_OK;
+    if (!e->restart_at || !scaled_transfer(engine, e, surface, src_rect, dst_rect, color, &hr))
+        hr = transfer_frame(engine, surface, src_rect, dst_rect, color);
+    log_restart_rect(engine, surface, dst_rect);
+    if (RebornLiveRestartPending()) restart_live(engine);
     return hr;
 }
 
@@ -1058,6 +1238,8 @@ static HRESULT STDMETHODCALLTYPE hook_SetSource(IMFMediaEngine *engine, BSTR url
     old = e->url;
     e->url = copy;
     e->reloads = 0;
+    e->restart_at = 0;  /* a new video: AVPro sets its picture up again */
+    e->shown_cx = e->shown_cy = 0;
     LeaveCriticalSection(&table_cs);
     SysFreeString(old);
     return orig_SetSource(engine, url);
@@ -1080,10 +1262,20 @@ static HRESULT STDMETHODCALLTYPE hook_Load(IMFMediaEngine *engine)
     BSTR url = NULL;
     BOOL autoplay, play;
 
-    if (hr != E_NOTIMPL || !isinf(duration) || duration < 0) return hr;
+    if (hr != E_NOTIMPL) return hr;
     e = engine_get(engine);
     autoplay = IMFMediaEngine_GetAutoPlay(engine);
     play = autoplay || now - e->play_at < 1000;
+    if (e->restart_at && now - e->restart_at < 15000 &&
+        IMFMediaEngine_GetReadyState(engine) < MF_MEDIA_ENGINE_READY_HAVE_METADATA)
+    {
+        /* restart_live is already loading the stream from the live edge. */
+        CALL_LOG(engine, "Load: the live stream is loading again already (after a Twitch ad)%s",
+                 play ? ", playing when it's loaded" : "");
+        if (play) orig_Play(engine);
+        return S_OK;
+    }
+    if (!isinf(duration) || duration < 0) return hr;
     EnterCriticalSection(&table_cs);
     if (now - e->reload_since > 60000) { e->reload_since = now; e->reloads = 0; }
     if (e->url && e->reloads < 3)
@@ -1171,6 +1363,8 @@ static void install_engine_hooks(void)
                      same_object(impl->clock, &IID_IMFPresentationClock);
     orig_OnVideoStreamTick = engine->lpVtbl->OnVideoStreamTick;
     orig_GetCurrentTime = engine->lpVtbl->GetCurrentTime;
+    orig_GetNativeVideoSize = patch_slot(engine, offsetof(IMFMediaEngineVtbl, GetNativeVideoSize),
+                                         hook_GetNativeVideoSize);
     orig_TransferVideoFrame = patch_slot(engine, offsetof(IMFMediaEngineVtbl, TransferVideoFrame), hook_TransferVideoFrame);
     orig_Play = patch_slot(engine, offsetof(IMFMediaEngineVtbl, Play), hook_Play);
     orig_Pause = patch_slot(engine, offsetof(IMFMediaEngineVtbl, Pause), hook_Pause);

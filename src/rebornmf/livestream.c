@@ -17,6 +17,13 @@
  *   (GET /hold?id=...). Closing the stream closes the connection, and the
  *   helper then stops ffmpeg and deletes the file. The helper sends "end"
  *   when the stream itself ended; the reads then stop at the recording's end.
+ *   During a Twitch ad break (the helper leaves the ads out) nothing new is
+ *   recorded, and the helper sends "wait" every few seconds instead, so the
+ *   reads keep waiting rather than taking the pause for the stream's end.
+ *   A TV started during a Twitch ad records the ad as it is (it has its own
+ *   picture size, and Wine's player stops where the size changes); once the
+ *   stream is on, the helper sends "restart", and the TV's player opens the
+ *   link again (RebornLiveRestartWanted, from d3dbridge.c's frame hook).
  *   Closing doesn't wait for the helper: the hold thread ends on its own
  *   once the helper has stopped and closes the connection.
  *
@@ -51,9 +58,11 @@ struct live
     HANDLE hold_thread;
     SOCKET sock;
     volatile LONG ended;    /* the recording won't grow any more */
+    volatile LONG waits;    /* "wait"s from the helper (a Twitch ad break) */
     const char *kind;       /* "live", or "video" for a download, for the log */
     volatile LONG closed;
     char id[40];
+    WCHAR *url;             /* the TV's link, for "restart" */
     QWORD most;             /* furthest byte read, for the log */
 };
 
@@ -67,7 +76,79 @@ static void put_user(struct live *s)
     if (s->sock != INVALID_SOCKET) closesocket(s->sock);
     CloseHandle(s->stop);
     DeleteCriticalSection(&s->cs);
+    free(s->url);
     free(s);
+}
+
+/* ---------- restarts ---------- */
+
+#define MAX_RESTARTS 8
+#define RESTART_MS   30000          /* a restart nobody picked up is dropped after this */
+static struct { WCHAR *url; char id[40]; DWORD at; } restarts[MAX_RESTARTS];
+static SRWLOCK restarts_lock = SRWLOCK_INIT;
+static volatile LONG restarts_pending;
+
+static void want_restart(const WCHAR *url, const char *id)
+{
+    int slot = 0;
+
+    AcquireSRWLockExclusive(&restarts_lock);
+    for (int i = 0; i < MAX_RESTARTS; i++)
+    {
+        if (!restarts[i].url) { slot = i; break; }
+        if (restarts[i].at - restarts[slot].at > 0x80000000u) slot = i;  /* else the oldest */
+    }
+    if (!restarts[slot].url) InterlockedIncrement(&restarts_pending);
+    free(restarts[slot].url);
+    restarts[slot].url = _wcsdup(url);
+    lstrcpynA(restarts[slot].id, id, sizeof(restarts[slot].id));
+    restarts[slot].at = GetTickCount();
+    if (!restarts[slot].url) InterlockedDecrement(&restarts_pending);
+    ReleaseSRWLockExclusive(&restarts_lock);
+}
+
+/* A recording that closed (its TV opened another one) needs no restart. */
+static void drop_restart(const char *id)
+{
+    if (restarts_pending <= 0) return;
+    AcquireSRWLockExclusive(&restarts_lock);
+    for (int i = 0; i < MAX_RESTARTS; i++)
+        if (restarts[i].url && !strcmp(restarts[i].id, id))
+        {
+            free(restarts[i].url);
+            restarts[i].url = NULL;
+            InterlockedDecrement(&restarts_pending);
+        }
+    ReleaseSRWLockExclusive(&restarts_lock);
+}
+
+/* Cheap check for the frame hook: is any TV waiting to be restarted? */
+BOOL RebornLiveRestartPending(void)
+{
+    return restarts_pending > 0;
+}
+
+/* True (once) if the helper asked the TV playing URL to open it again. */
+BOOL RebornLiveRestartWanted(const WCHAR *url)
+{
+    BOOL found = FALSE;
+    DWORD now = GetTickCount();
+
+    if (!url || restarts_pending <= 0) return FALSE;
+    AcquireSRWLockExclusive(&restarts_lock);
+    for (int i = 0; i < MAX_RESTARTS; i++)
+    {
+        if (!restarts[i].url) continue;
+        if (now - restarts[i].at > RESTART_MS || (!found && !wcscmp(restarts[i].url, url)))
+        {
+            if (now - restarts[i].at <= RESTART_MS) found = TRUE;
+            free(restarts[i].url);
+            restarts[i].url = NULL;
+            InterlockedDecrement(&restarts_pending);
+        }
+    }
+    ReleaseSRWLockExclusive(&restarts_lock);
+    return found;
 }
 
 static DWORD WINAPI hold_thread(void *arg)
@@ -79,6 +160,12 @@ static DWORD WINAPI hold_thread(void *arg)
     while ((got = recv(s->sock, buf, sizeof(buf) - 1, 0)) > 0)
     {
         buf[got] = 0;
+        if (strstr(buf, "wait")) InterlockedIncrement(&s->waits);
+        if (strstr(buf, "restart") && s->url)
+        {
+            log_msg("%s %s: the stream is on after a Twitch ad, restarting the TV", s->kind, s->id);
+            want_restart(s->url, s->id);
+        }
         if (strstr(buf, "end") && !InterlockedExchange(&s->ended, 1))
             log_msg("%s %s: %s", s->kind, s->id, strcmp(s->kind, "live") ? "downloaded" : "the stream ended");
     }
@@ -112,6 +199,7 @@ static SOCKET hold_connect(const char *id, int port)
 static void stop_holding(struct live *s)
 {
     if (InterlockedExchange(&s->closed, 1)) return;
+    drop_restart(s->id);
     SetEvent(s->stop);
     if (s->sock != INVALID_SOCKET) shutdown(s->sock, SD_BOTH);  /* the helper stops recording */
 }
@@ -122,6 +210,7 @@ static HRESULT read_at(struct live *s, BYTE *buf, ULONG len, QWORD pos, ULONG *r
 {
     LARGE_INTEGER size;
     LONGLONG last = -1;
+    LONG waits = s->waits;
     DWORD changed = GetTickCount();
 
     *read = 0;
@@ -129,7 +218,7 @@ static HRESULT read_at(struct live *s, BYTE *buf, ULONG len, QWORD pos, ULONG *r
     for (;;)
     {
         if (!GetFileSizeEx(s->file, &size)) return HRESULT_FROM_WIN32(GetLastError());
-        if (size.QuadPart != last) { last = size.QuadPart; changed = GetTickCount(); }
+        if (size.QuadPart != last || s->waits != waits) { last = size.QuadPart; waits = s->waits; changed = GetTickCount(); }
         else if (!s->ended && GetTickCount() - changed > STALL_MS && !InterlockedExchange(&s->ended, 1))
             log_msg("%s %s: no new data for %u s, treating it as ended", s->kind, s->id, STALL_MS / 1000);
         if ((QWORD)size.QuadPart >= pos + len || s->ended || s->closed) break;
@@ -429,7 +518,8 @@ BOOL RebornLiveSourceMark(IMFMediaSource *source, IMFByteStream *stream)
 }
 
 /* Opens the helper's recording PATH of live stream ID (helper on PORT). */
-HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, BOOL video, IMFByteStream **out)
+HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, BOOL video, const WCHAR *url,
+                               IMFByteStream **out)
 {
     struct live *s;
 
@@ -441,6 +531,7 @@ HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, BOOL
     s->sock = INVALID_SOCKET;
     lstrcpynA(s->id, id, sizeof(s->id));
     s->kind = video ? "video" : "live";
+    s->url = url ? _wcsdup(url) : NULL;
     InitializeCriticalSection(&s->cs);
     s->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     s->file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
@@ -450,6 +541,7 @@ HRESULT RebornLiveStreamCreate(const WCHAR *path, const char *id, int port, BOOL
         HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
         CloseHandle(s->stop);
         DeleteCriticalSection(&s->cs);
+        free(s->url);
         free(s);
         return hr;
     }

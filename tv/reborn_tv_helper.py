@@ -26,12 +26,18 @@ login-screen video.
                             than that to download.
   GET /hold?id=ID        -> keeps recording ID going while the connection is
                             open; sends "end" when the stream ended or the
-                            download finished. Closing it stops the recording
-                            and deletes the file.
+                            download finished, "wait" every few seconds
+                            during a Twitch ad break (nothing new is recorded
+                            then), and "restart" when a TV that started during
+                            a Twitch ad should open its link again. Closing it
+                            stops the recording and deletes the file.
+  GET /twitch/ID.m3u8    -> recording ID's Twitch playlist without its ads,
+                            for ffmpeg (TwitchFeed).
 
 Files live in ~/.cache/match3d-reborn-tv/ and are deleted after a day, or
 sooner when the cache passes 4 GB. The helper exits after 3 idle hours.
 """
+import calendar
 import hashlib
 import http.server
 import os
@@ -58,6 +64,9 @@ JOB_TIMEOUT_S = 30 * 60
 LIVE_MAX_S = 6 * 3600       # a recording stops after this long
 LIVE_FIRST_S = 60           # wait this long for a recording's first seconds
 LIVE_UNCLAIMED_S = 30       # a recording nobody plays for this long is stopped
+TWITCH_AD_MAX_S = 6 * 60    # a Twitch ad break longer than this ends the recording
+TWITCH_LIST = 15            # segments the playlist without ads lists
+AD_PING_S = 5               # during an ad break, tell the DLL this often that the stream goes on
 FFMPEG = os.environ.get("REBORN_TV_FFMPEG", "ffmpeg")
 
 os.makedirs(CACHE, exist_ok=True)
@@ -161,6 +170,159 @@ class LiveStream(Exception):
     pass
 
 
+def iso_time(text):
+    """Seconds since 1970 for an ISO 8601 date (2026-12-18T09:12:05.793Z), or None."""
+    m = re.match(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$", text.strip())
+    if not m:
+        return None
+    seconds = calendar.timegm(tuple(int(x) for x in m.groups()[:6]) + (0, 0, 0)) + float(m.group(7) or 0)
+    zone = m.group(8)
+    if zone and zone != "Z":
+        offset = int(zone[1:3]) * 3600 + int(zone[-2:]) * 60
+        seconds += -offset if zone[0] == "+" else offset
+    return seconds
+
+
+def hls_attrs(text):
+    """The KEY=VALUE pairs of an HLS tag's attribute list."""
+    return {k: v.strip('"') for k, v in re.findall(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)', text)}
+
+
+class TwitchFeed:
+    """A Twitch live stream without its ads, as a playlist for ffmpeg.
+
+    Twitch puts its ads, and its "Commercial break in progress" screen, into
+    the stream itself, at their own picture size (1080p while the game asks
+    for 720p). Wine's video player stops for good where the size changes.
+    This playlist lists only the stream's own segments: Twitch titles them
+    "live" (#EXTINF:2.000,live), an ad's say "Amazon|..." and lie inside an
+    ad's #EXT-X-DATERANGE (CLASS="twitch-stitched-ad") or a stream source
+    other than "live" (CLASS="twitch-stream-source"). They are numbered on
+    their own, so during an ad break ffmpeg sees no new segments and waits:
+    the TV holds its picture, then goes on. The last segments stay listed, so
+    the playlist is never empty."""
+
+    def __init__(self, url):
+        self.url = url
+        self.lock = threading.Lock()
+        self.segments = []      # (number, uri, init uri, seconds): the stream's own, newest last
+        self.count = 0          # the stream's own segments so far
+        self.last_seq = None    # the newest Twitch segment number looked at
+        self.target = 6         # #EXT-X-TARGETDURATION
+        self.marked = False     # the playlist marks the stream's own segments or its ads
+        self.in_ad = False      # the newest segment is an ad
+        self.ad_since = None
+        self.ended = False      # #EXT-X-ENDLIST
+        self.on_ad = None       # called with True when an ad break starts, False when it ends
+
+    @staticmethod
+    def open(url):
+        """A TwitchFeed for URL, or None if it isn't a Twitch playlist that
+        marks its ads."""
+        text = fetch_text(url)
+        if "#EXT-X-TWITCH-" not in text and 'CLASS="twitch-' not in text:
+            return None
+        feed = TwitchFeed(url)
+        feed.refresh(text)
+        return feed if feed.marked else None
+
+    def refresh(self, text=None):
+        """Reads the playlist and adds its new segments that aren't ads."""
+        if text is None:
+            text = fetch_text(self.url)
+        ads, sources, found = [], [], []
+        seq, init, date, title, seconds = 0, None, None, None, 0.0
+        for line in text.splitlines():
+            line = line.strip()
+            tag, _, value = line.partition(":")
+            if tag == "#EXT-X-MEDIA-SEQUENCE":
+                seq = int(value)
+            elif tag == "#EXT-X-TARGETDURATION":
+                self.target = max(1, int(float(value)))
+            elif tag == "#EXT-X-ENDLIST":
+                self.ended = True
+            elif tag == "#EXT-X-DATERANGE":
+                a = hls_attrs(value)
+                start = iso_time(a.get("START-DATE", ""))
+                if start is None:
+                    continue
+                if a.get("CLASS") == "twitch-stitched-ad" or a.get("ID", "").startswith("stitched-ad-"):
+                    end = iso_time(a.get("END-DATE", ""))
+                    length = a.get("DURATION") or a.get("PLANNED-DURATION")
+                    if end is None and length:
+                        end = start + float(length)
+                    if end is not None:
+                        ads.append((start, end))
+                elif a.get("CLASS") == "twitch-stream-source" and "X-TV-TWITCH-STREAM-SOURCE" in a:
+                    sources.append((start, a["X-TV-TWITCH-STREAM-SOURCE"]))
+            elif tag == "#EXT-X-MAP":
+                init = urllib.parse.urljoin(self.url, hls_attrs(value).get("URI", ""))
+            elif tag == "#EXT-X-PROGRAM-DATE-TIME":
+                date = iso_time(value)
+            elif tag == "#EXTINF":
+                length, _, title = value.partition(",")
+                seconds = float(length)
+            elif line and not line.startswith("#"):
+                found.append((seq, urllib.parse.urljoin(self.url, line), init, seconds, (title or "").strip(), date))
+                seq += 1
+                date = date + seconds if date is not None else None
+                title = None
+        sources.sort()
+        marked = bool(ads) or any(s != "live" for _, s in sources) or \
+            any(f[4] == "live" or "Amazon" in f[4] for f in found)
+        with self.lock:
+            self.marked = self.marked or marked
+            if found and self.last_seq is not None and found[-1][0] < self.last_seq - 100:
+                self.last_seq = None  # Twitch started counting again
+            newest_ad = None
+            for seq, uri, init, seconds, title, date in found:
+                ad = title != "live"
+                if date is not None:
+                    source = [s for start, s in sources if start <= date + 0.001]
+                    ad = ad or any(start <= date < end for start, end in ads) or bool(source and source[-1] != "live")
+                if self.last_seq is not None and seq <= self.last_seq:
+                    continue
+                self.last_seq = seq
+                newest_ad = ad
+                if not ad:
+                    self.count += 1
+                    self.segments.append((self.count, uri, init, seconds))
+            del self.segments[:-TWITCH_LIST]
+            if newest_ad is None or newest_ad == self.in_ad:
+                return
+            self.in_ad = newest_ad
+            self.ad_since = time.time() if newest_ad else None
+        if self.on_ad:
+            self.on_ad(newest_ad)
+
+    def playlist(self):
+        """The playlist without ads, after reading Twitch's again. None once
+        an ad break has gone on too long."""
+        for attempt in range(3):
+            try:
+                self.refresh()
+                break
+            except (OSError, ValueError):
+                if attempt == 2:
+                    raise
+                time.sleep(1)
+        with self.lock:
+            if self.in_ad and time.time() - self.ad_since > TWITCH_AD_MAX_S:
+                return None
+            first = self.segments[0][0] if self.segments else self.count + 1
+            lines = ["#EXTM3U", "#EXT-X-VERSION:6", "#EXT-X-TARGETDURATION:%d" % self.target,
+                     "#EXT-X-MEDIA-SEQUENCE:%d" % first]
+            init = None
+            for _, uri, seg_init, seconds in self.segments:
+                if seg_init and seg_init != init:
+                    lines.append('#EXT-X-MAP:URI="%s"' % seg_init)
+                    init = seg_init
+                lines += ["#EXTINF:%.3f," % seconds, uri]
+            if self.ended:
+                lines.append("#EXT-X-ENDLIST")
+        return "\n".join(lines) + "\n"
+
+
 def has_first_fragment(path):
     """True once the fragmented MP4 holds its header and one complete fragment."""
     try:
@@ -232,10 +394,33 @@ class Recording:
         self.stopped = False
         self.ready = False
         self.started = time.time()
+        self.feed = None
+        self.ad_started = time.time()
+        self.restart = False    # the DLL should open the link again (sent as "restart")
+        source = url
+        if seconds is None:
+            # A Twitch stream goes through the playlist without its ads
+            # (TwitchFeed). Any other stream, or a playlist that can't be
+            # read again, is recorded as it is.
+            try:
+                feed = TwitchFeed.open(url)
+            except (OSError, ValueError) as e:
+                log("live %s: not checked for Twitch's ads: %s" % (self.id, redact(str(e))))
+                feed = None
+            if feed and (feed.in_ad or not feed.segments):
+                # The TV starts during an ad. The game's player gives up on a
+                # TV that takes half a minute to load, so record the ad as it
+                # is, and once the stream is on have the TV open the link
+                # again: the ad's picture size isn't the stream's.
+                threading.Thread(target=self.restart_after_ad, args=(feed,), daemon=True).start()
+            elif feed:
+                self.feed = feed
+                feed.on_ad = self.ad_break
+                source = "http://127.0.0.1:%d/twitch/%s.m3u8" % (PORT, self.id)
         self.errors = tempfile.TemporaryFile()
         cmd = [FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                "-rw_timeout", "30000000", "-allowed_extensions", "ALL", "-extension_picky", "0",
-               "-i", url, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-bsf:a", "aac_adtstoasc",
+               "-i", source, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-bsf:a", "aac_adtstoasc",
                "-t", str(LIVE_MAX_S), "-flush_packets", "1",
                # A fragment per keyframe, written as it completes, so the
                # file can be played while it grows.
@@ -245,7 +430,7 @@ class Recording:
         self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                      stderr=self.errors)
         if seconds is None:
-            log("live %s: recording %s" % (self.id, redact(url)))
+            log("live %s: recording %s%s" % (self.id, redact(url), " without Twitch's ads" if self.feed else ""))
         else:
             log("video %s: downloading %s (%d:%02d)" % (self.id, redact(url), seconds // 60, seconds % 60))
         threading.Thread(target=self.watch, daemon=True).start()
@@ -279,6 +464,29 @@ class Recording:
         raise RuntimeError("no video from the %s after %d s" % ("live stream" if self.seconds is None else "download",
                                                                LIVE_FIRST_S))
 
+    def restart_after_ad(self, feed):
+        """For a TV started during a Twitch ad: once the stream is on, asks the
+        DLL (over the hold connection) to open the link again."""
+        log("live %s: started during a Twitch ad, the TV restarts when the stream is on" % self.id)
+        deadline = time.time() + TWITCH_AD_MAX_S
+        while not self.stopped and time.time() < deadline:
+            time.sleep(2)
+            try:
+                feed.refresh()
+            except (OSError, ValueError):
+                continue
+            if not feed.in_ad and feed.segments:
+                log("live %s: the stream is on after %.0f s, restarting the TV" % (self.id, time.time() - self.started))
+                self.restart = True
+                return
+
+    def ad_break(self, on):
+        if on:
+            self.ad_started = time.time()
+            log("live %s: Twitch ad break, the TV holds its picture" % self.id)
+        else:
+            log("live %s: the stream is back after %.0f s" % (self.id, time.time() - self.ad_started))
+
     def watch(self):
         """Stops a recording that nobody plays (the game closed, or never came)."""
         while not self.stopped:
@@ -310,8 +518,18 @@ class Recording:
         """Keeps the recording while CONN stays open; SEND writes to it."""
         self.holders += 1
         ended = False
+        pinged = 0
+        restarted = False
         try:
             while True:
+                if not ended and self.restart and not restarted:
+                    send(b"restart\n")
+                    restarted = True
+                # During a Twitch ad break nothing new is recorded; "wait"
+                # keeps the DLL from taking that for the stream's end.
+                if not ended and self.feed and self.feed.in_ad and time.time() - pinged >= AD_PING_S:
+                    send(b"wait\n")
+                    pinged = time.time()
                 if not ended and self.proc.poll() is not None:
                     ended = True
                     if self.seconds is not None and self.proc.returncode == 0:
@@ -402,6 +620,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if parts.path == "/health":
             return self.reply(200, "ok")
         query = urllib.parse.parse_qs(parts.query)
+        if parts.path.startswith("/twitch/"):
+            # ffmpeg reads a Twitch stream's playlist without ads here.
+            with rec_lock:
+                rec = recordings.get(parts.path[len("/twitch/"):].split(".")[0])
+            if not rec or not rec.feed:
+                return self.reply(404, "no such stream")
+            try:
+                text = rec.feed.playlist()
+            except (OSError, ValueError) as e:
+                log("live %s: Twitch's playlist: %s" % (rec.id, redact(str(e))))
+                return self.reply(502, "no playlist")
+            if text is None:
+                log("live %s: the Twitch ad break went on for over %d s" % (rec.id, TWITCH_AD_MAX_S))
+                return self.reply(404, "ad break too long")
+            body = text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if parts.path == "/hold":
             with rec_lock:
                 live = recordings.get(query.get("id", [""])[0])

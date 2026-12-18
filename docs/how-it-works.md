@@ -161,9 +161,42 @@ except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below).
   also treats the stream as ended. A recording nobody holds stops after 30 seconds, any after 6
   hours. Each TV records from the live edge, about 6 seconds behind.
   Twitch stitches ads in with their own init segment (`#EXT-X-DISCONTINUITY` and a new
-  `#EXT-X-MAP`). ffmpeg's MP4 demuxer keeps the first one ("Found duplicated MOOV Atom"), so an
-  ad's picture decodes grey or garbled, and its sound may play at the wrong speed, until the
-  stream comes back. Playback itself goes on.
+  `#EXT-X-MAP`), and at their own picture size: its ads and its "Commercial break in progress"
+  screen come in 1080p while the game asks for 720p. Wine's video player stops for good where the
+  size changes, so a Twitch TV started during an ad froze when the stream came back, and one
+  playing froze at an ad *(seen in game: the play time stopped at the switch from 1920×1080 to
+  1280×720 while the recording went on)*. Where the size stays, ffmpeg's MP4 demuxer keeps the
+  first init segment ("Found duplicated MOOV Atom"), so an ad's picture decoded grey or garbled.
+  *Not released yet:* the helper leaves Twitch's ads out (`TwitchFeed`). For a Twitch playlist
+  (`#EXT-X-TWITCH-` tags) ffmpeg reads the helper's own copy, `/twitch/<id>.m3u8`, which lists
+  only the segments Twitch titles `live` (`#EXTINF:2.000,live`; an ad's say `Amazon|...`) outside
+  an ad's `#EXT-X-DATERANGE` (`CLASS="twitch-stitched-ad"`, or a `twitch-stream-source` other than
+  `live`), numbered on their own. During an ad break ffmpeg sees no new segments and waits; once
+  the stream is back it closes the gap in the timestamps itself (HLS input, a jump of more than
+  10 seconds). Wine's media engine holds the picture and the play time while its reads wait, then
+  goes on *(tested with a made-up stream: a 30-second break under Wine 11.23)*. Meanwhile the
+  helper sends `wait` on the hold connection every 5 seconds, and the DLL counts that as new data,
+  so it doesn't end the stream after 20 seconds. An ad break of over 6 minutes ends the recording.
+  A TV started during an ad can't wait for the stream: AVPro gives up on a TV that takes about
+  half a minute to load and never presses play *(seen in game: ready after 34 seconds, left
+  paused)*. So the helper records that ad as it is, and the TV shows it. Once Twitch's newest
+  segment is the stream's own, the helper sends `restart` on the hold connection. The DLL's frame
+  hook (`d3dbridge.c`; AVPro asks for a frame every rendered frame) then opens the link again, as
+  for AVPro's `Load`, and the new recording starts with the stream. It does that only once the TV
+  has finished loading, and while that restart loads, AVPro's own `Load` just presses play: two
+  loads at once can leave Wine's media engine on the older one, stuck at 0 seconds *(seen with a
+  made-up stream)*. The restart pauses before it opens the link, as AVPro does before its `Load`:
+  Wine's `Play` does nothing while an earlier `Play` still counts as waiting (only `Pause` clears
+  that), so without the pause the new recording never started and the TV kept the ad's last frame
+  *(seen in game and with a made-up stream)*. The ad's picture is 1920×1080 and the stream the game
+  asks for 1280×720, and after the restart the TV showed the stream cropped *(seen in game)*. So
+  after a restart the DLL keeps reporting the size AVPro opened the TV with (`GetNativeVideoSize`),
+  draws no frame while the restart loads (Wine would set its frame texture up at the old size and
+  keep it), and makes Wine scale: Wine 11.23 copies a frame that fits pixel for pixel, unscaled, so
+  the DLL asks for a frame region larger than the frame, with the target rectangle enlarged as
+  much. That copy doesn't fit, and Wine's shader draws the whole frame over the whole picture
+  *(tested with a made-up stream)*. A Twitch playlist that marks neither its ads nor its own
+  segments is recorded as it is.
   Right after a live TV starts, AVPro pauses it and calls the media engine's `Load` to restart it
   at the live edge, then waits for it to start by itself (autoplay), and doesn't press play again.
   Wine 11.23's `Load` does nothing (`E_NOTIMPL`), and its media engine never acts on autoplay, so
@@ -210,7 +243,9 @@ except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below).
 
 Limits: a plain MP4 link starts once its whole video is downloaded (usually a few seconds), and a
 seek past what's downloaded of an HLS video waits for the download. Live streams stop for about 3
-seconds right after they start, can't be seeked, and show Twitch ads grey or garbled. Before patch
+seconds right after they start, can't be seeked, and show Twitch ads grey or garbled, or freeze at
+the end of one. *(Not released yet: Twitch ads are left out; the TV holds its picture during an ad
+break.)* Before patch
 1.3.0 every TV started only once its whole video was downloaded, a video that took longer than 45
 seconds to download didn't play, and neither did live streams.
 

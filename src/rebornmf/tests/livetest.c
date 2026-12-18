@@ -9,7 +9,10 @@
    it) first, so the hooks go in as in the game. With AVPRO_RELOAD=1 it then
    does at 3 s what the game and AVPro do right after a live TV starts: Play,
    Pause and Load, and no Play after that. The picture should go on a few
-   seconds later.
+   seconds later. With RESIZE_TEXTURE=1 it makes a new texture when the video
+   size changes but keeps drawing with the old rectangle (to test the DLL's fix
+   for a Twitch restart), and DUMP_AT=SECONDS writes that second's frame to
+   frame.bmp.
 
    x86_64-w64-mingw32-gcc -O2 -o livetest.exe livetest.c -lmfplat -lmfuuid -lole32 -ld3d11 -ldxguid -luuid -loleaut32
    REBORN_TV_HELPER_PORT=PORT wine livetest.exe URL [SECONDS [SEEK_AT_10S]] */
@@ -44,6 +47,39 @@ static HRESULT WINAPI n_ev(IMFMediaEngineNotify *i, DWORD ev, DWORD_PTR a, DWORD
     return S_OK;
 }
 static IMFMediaEngineNotifyVtbl vt = { n_qi, n_ar, n_rel, n_ev };
+
+static void dump(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, const char *path)
+{
+    D3D11_TEXTURE2D_DESC td;
+    D3D11_MAPPED_SUBRESOURCE m;
+    ID3D11Texture2D *st;
+    BITMAPFILEHEADER fh = { 0x4d42 };
+    BITMAPINFOHEADER ih = { sizeof(ih) };
+    FILE *f;
+
+    ID3D11Texture2D_GetDesc(tex, &td);
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(ID3D11Device_CreateTexture2D(dev, &td, NULL, &st))) return;
+    ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)st, (ID3D11Resource *)tex);
+    if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m)) && (f = fopen(path, "wb")))
+    {
+        ih.biWidth = td.Width;
+        ih.biHeight = -(LONG)td.Height;
+        ih.biPlanes = 1;
+        ih.biBitCount = 32;
+        fh.bfOffBits = sizeof(fh) + sizeof(ih);
+        fh.bfSize = fh.bfOffBits + td.Width * td.Height * 4;
+        fwrite(&fh, sizeof(fh), 1, f);
+        fwrite(&ih, sizeof(ih), 1, f);
+        for (UINT y = 0; y < td.Height; y++) fwrite((BYTE *)m.pData + y * m.RowPitch, 4, td.Width, f);
+        fclose(f);
+        ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)st, 0);
+        printf("wrote %s (%ux%u)\n", path, td.Width, td.Height);
+    }
+    ID3D11Texture2D_Release(st);
+}
 
 int main(int argc, char **argv)
 {
@@ -124,9 +160,25 @@ int main(int argc, char **argv)
     MFARGB bk = { 0, 0, 0, 255 };
     LONGLONG pts;
 
+    int dump_at = getenv("DUMP_AT") ? atoi(getenv("DUMP_AT")) : -1;
     for (int i = 0; i < seconds * 50 && !err; i++)
     {
         Sleep(20);
+        if (getenv("RESIZE_TEXTURE"))
+        {
+            DWORD cx = 0, cy = 0;
+
+            IMFMediaEngine_GetNativeVideoSize(e, &cx, &cy);
+            if (cx && cy && (cx != td.Width || cy != td.Height))
+            {
+                printf("video size %lux%lu: new texture, drawing with the old rectangle\n", cx, cy);
+                ID3D11Texture2D_Release(tex);
+                td.Width = cx;
+                td.Height = cy;
+                ID3D11Device_CreateTexture2D(dev, &td, NULL, &tex);
+            }
+        }
+        if (i == dump_at * 50) dump(dev, ctx, tex, "frame.bmp");
         if (IMFMediaEngine_OnVideoStreamTick(e, &pts) == S_OK &&
             SUCCEEDED(IMFMediaEngine_TransferVideoFrame(e, (IUnknown *)tex, NULL, &rc, &bk)))
             frames++;
@@ -155,9 +207,12 @@ int main(int argc, char **argv)
         }
         if (i % 50 == 49)
         {
-            printf("t=%2ds play time %.2f duration %.2f frames %d (+%d) ended %ld paused %d\n", (i + 1) / 50,
-                   IMFMediaEngine_GetCurrentTime(e), IMFMediaEngine_GetDuration(e), frames, frames - last_frames,
-                   ended, IMFMediaEngine_IsPaused(e));
+            DWORD cx = 0, cy = 0;
+
+            IMFMediaEngine_GetNativeVideoSize(e, &cx, &cy);
+            printf("t=%2ds play time %.2f duration %.2f frames %d (+%d) ended %ld paused %d size %lux%lu\n",
+                   (i + 1) / 50, IMFMediaEngine_GetCurrentTime(e), IMFMediaEngine_GetDuration(e), frames,
+                   frames - last_frames, ended, IMFMediaEngine_IsPaused(e), cx, cy);
             last_frames = frames;
         }
     }
