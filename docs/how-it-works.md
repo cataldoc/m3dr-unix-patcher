@@ -167,7 +167,7 @@ except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below).
   playing froze at an ad *(seen in game: the play time stopped at the switch from 1920×1080 to
   1280×720 while the recording went on)*. Where the size stays, ffmpeg's MP4 demuxer keeps the
   first init segment ("Found duplicated MOOV Atom"), so an ad's picture decoded grey or garbled.
-  *Not released yet:* the helper leaves Twitch's ads out (`TwitchFeed`). For a Twitch playlist
+  Since patch 1.3.1 the helper leaves Twitch's ads out (`TwitchFeed`). For a Twitch playlist
   (`#EXT-X-TWITCH-` tags) ffmpeg reads the helper's own copy, `/twitch/<id>.m3u8`, which lists
   only the segments Twitch titles `live` (`#EXTINF:2.000,live`; an ad's say `Amazon|...`) outside
   an ad's `#EXT-X-DATERANGE` (`CLASS="twitch-stitched-ad"`, or a `twitch-stream-source` other than
@@ -243,9 +243,9 @@ except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below).
 
 Limits: a plain MP4 link starts once its whole video is downloaded (usually a few seconds), and a
 seek past what's downloaded of an HLS video waits for the download. Live streams stop for about 3
-seconds right after they start, can't be seeked, and show Twitch ads grey or garbled, or freeze at
-the end of one. *(Not released yet: Twitch ads are left out; the TV holds its picture during an ad
-break.)* Before patch
+seconds right after they start and can't be seeked. A Twitch TV holds its picture during an ad
+break; one started during an ad shows the ad, then stops for a few seconds and opens the stream.
+With patch 1.3.0 Twitch ads showed grey or garbled, or the TV froze at the end of one. Before patch
 1.3.0 every TV started only once its whole video was downloaded, a video that took longer than 45
 seconds to download didn't play, and neither did live streams.
 

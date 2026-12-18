@@ -22,27 +22,11 @@ added to the Mac, and nothing changes before you click **Set up**. Later, the ap
 
 ## What's new
 
-- **New players get the whole game.** Since December 2026 the website's **Download for Windows**
-  ZIP holds only the game's launcher. The patcher now downloads the full game (about 9 GB) from
-  the developers' server, also into a game folder that has only the launcher. On a Mac, click
-  **Download** in the setup window.
-- **Games stuck on version 303 update again.** Such a game still asks the developers' old update
-  server. After you say yes, the patcher makes the developers' own fix: it changes two lines in
-  the game's `Data/projectchat.client.json` and keeps a copy of the old file. The next start
-  updates the game.
-- **TVs play live streams** (Twitch, YouTube live). A live TV stops for about 3 seconds right
-  after it starts, and a Twitch ad shows a grey or garbled picture until the stream comes back.
-- **Long videos play.** A video starts within a few seconds and plays while it downloads, so a
-  long one no longer says "video unavailable" after 45 seconds.
-- **TVs no longer stop for good.** A TV lookup that was cut off (the game closed during it, or it
-  took too long) left a folder behind, and from then on every TV said "video unavailable". The
-  patch now deletes that folder by itself while you play.
-- **The launcher's "Play automatically after updating" box shows its tick.** The box always worked,
-  but under Wine it looked empty whether it was on or off. The patch adds fonts that have the tick
-  to Wine's font fallback (on Linux, DejaVu Sans, Noto Sans Symbols2 or FreeSans needs to be
-  installed; most systems have one).
-- **TV and WASD fixes work with game builds .326 and .355.** These game updates changed code both
-  fixes need; the fixes find it again.
+- **Twitch TVs get past Twitch's ads.** Twitch puts its ads, and its "Commercial break in
+  progress" screen, into the stream at a different picture size, and the TV froze where an ad
+  ended. Now a TV started during an ad shows the ad, goes black for a few seconds when it ends,
+  and then plays the stream by itself. During an ad break later on, the TV keeps its picture and
+  goes on when the stream comes back.
 
 See the [README](https://github.com/kinragiez/m3dr-unix-patcher#readme) for details.
 
