@@ -22,11 +22,12 @@ added to the Mac, and nothing changes before you click **Set up**. Later, the ap
 
 ## What's new
 
-- **Twitch TVs get past Twitch's ads.** Twitch puts its ads, and its "Commercial break in
-  progress" screen, into the stream at a different picture size, and the TV froze where an ad
-  ended. Now a TV started during an ad shows the ad, goes black for a few seconds when it ends,
-  and then plays the stream by itself. During an ad break later on, the TV keeps its picture and
-  goes on when the stream comes back.
+- **The Reborn Social button works.** Since game build 360 it opens Reborn Social inside the
+  game in a Microsoft Edge view, which can't draw anything under Wine, so the button did nothing.
+  Now it opens Reborn Social in your normal web browser; log in there once. **Browse poses** in
+  the pose window has the same cause and still does nothing: its page has to send the chosen pose
+  back to the game, which a browser can't do.
+- Tested with game build 361.
 
 See the [README](https://github.com/kinragiez/m3dr-unix-patcher#readme) for details.
 

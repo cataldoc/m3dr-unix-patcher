@@ -6,7 +6,7 @@ Linux it runs under Wine, but out of the box five things go wrong, and Wine hold
 game's DLLs in memory than it needs to. On a Mac with 8 GB the game also needs more memory than
 there is. This page explains each one and what the patch does about it. Sections 8 and 9 are
 about getting the game itself and keeping it updating, and section 10 about the Reborn Social
-button (not released yet).
+button.
 
 ## 1. The game freezes at startup on current Wine and Proton
 
@@ -416,8 +416,6 @@ itself anyway. Players have made the same two changes by hand, and the game then
 
 ## 10. The Reborn Social button does nothing
 
-*Not released yet.*
-
 Since game build 360, the **Reborn Social** button at the bottom of the screen opens
 `https://social.match3d.top/feed?overlay=1` inside the game. `Match3D.Native.dll` starts a thread
 that registers the window class `RebornSocialView43`, creates a child window of the game window
@@ -456,6 +454,8 @@ clicks within two seconds open one browser tab.
   Social button opens social.match3d.top in your web browser").
 - `src/rebornmf/tests/socialtest.c` runs `social.c` against `fakesocial.c`, a stand-in with the
   same instructions after its window call (build lines at the top).
+
+Since patch 1.3.2.
 
 ## What the patcher writes where
 
