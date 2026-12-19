@@ -5,7 +5,8 @@ starts a Unity game whose code lives in `Match3D.Native.dll` (IL2CPP) and `GameA
 Linux it runs under Wine, but out of the box five things go wrong, and Wine holds more of the
 game's DLLs in memory than it needs to. On a Mac with 8 GB the game also needs more memory than
 there is. This page explains each one and what the patch does about it. Sections 8 and 9 are
-about getting the game itself and keeping it updating.
+about getting the game itself and keeping it updating, and section 10 about the Reborn Social
+button (not released yet).
 
 ## 1. The game freezes at startup on current Wine and Proton
 
@@ -412,6 +413,49 @@ itself anyway. Players have made the same two changes by hand, and the game then
   by renaming.
 - This happens after the prefix has been checked as free, so the game isn't running.
 - This is the only change the patcher makes in the game folder, apart from putting the game there.
+
+## 10. The Reborn Social button does nothing
+
+*Not released yet.*
+
+Since game build 360, the **Reborn Social** button at the bottom of the screen opens
+`https://social.match3d.top/feed?overlay=1` inside the game. `Match3D.Native.dll` starts a thread
+that registers the window class `RebornSocialView43`, creates a child window of the game window
+and puts a Microsoft Edge WebView2 view into it (the WebView2 loader is built into the DLL). A Wine
+prefix has no WebView2 runtime, so the thread gives up and nothing happens. **Browse poses**
+(`RebornLibraryView44`, Reborn's pose library) works the same way.
+
+Installing the WebView2 runtime doesn't help on Wine 11.23 (tested with WebView2 159): it starts,
+loads the page and runs its scripts, but it can't draw anything. Its GPU process fails to create
+its Direct3D 11 device under DXVK, and its software drawing needs DirectComposition, which Wine
+only has as a stub (`DCompositionCreateDevice` returns `E_NOTIMPL`). The GPU process exits six
+times and WebView2 quits. Chromium switches (`--no-sandbox`, `--disable-gpu`,
+`--disable-direct-composition`, ANGLE on Vulkan or SwiftShader) don't change that.
+
+The site itself has its own login, so it works in an ordinary browser.
+
+**What the patch does:** `rebornmf.dll` ([src/rebornmf/social.c](../src/rebornmf/social.c)) wraps
+`CreateWindowExW` in `Match3D.Native.dll`'s import table. When the game asks for a
+`RebornSocialView...` window and no WebView2 runtime is registered (the `pv` value under
+`Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`), it opens
+`https://social.match3d.top/` in the system browser (Wine passes the link to `xdg-open`, on a Mac
+to `open`) and fails the window. The game ends that thread and tries again on the next click; two
+clicks within two seconds open one browser tab.
+
+- A failed window makes the game set a flag that its main thread picks up to show "Cannot open
+  Reborn Social". Clearing that flag afterwards loses the race now and then, so the patch keeps
+  it from being set: it finds the instruction from the code the window call returns to (`test
+  rax,rax`, `je`, and at the target an `xchg` of a byte at a RIP-relative address in a writable
+  section), turns it into a 7-byte `nop` before the failed window returns, and puts the original
+  bytes back once the game's thread has ended. If that code changed, the browser still opens and
+  the game shows its message.
+- With WebView2 installed (a future Wine that can draw it), the game's own view is left alone.
+- **Browse poses** is left as it is: its page hands the chosen pose to the game through
+  WebView2's message channel, which a browser doesn't have.
+- `REBORN_SOCIAL_BROWSER=0` in the environment turns this off. `check` reports it ("the Reborn
+  Social button opens social.match3d.top in your web browser").
+- `src/rebornmf/tests/socialtest.c` runs `social.c` against `fakesocial.c`, a stand-in with the
+  same instructions after its window call (build lines at the top).
 
 ## What the patcher writes where
 

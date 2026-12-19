@@ -49,11 +49,14 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   `livestream.c` (plays a live stream's growing recording and marks Wine's media source as
   live, or a video's growing
   download), `tvscratch.c` (deletes the `_ME*.tmp` folders a cut-off TV lookup leaves in the
-  launcher's yt-dlp folder, which stop every later lookup). `tests/` holds small Windows programs
-  that exercise the DLL under Wine:
+  launcher's yt-dlp folder, which stop every later lookup), `social.c` (the Reborn Social button
+  opens the site in the browser, since WebView2 can't draw under Wine). `tests/` holds small
+  Windows programs that exercise the DLL under Wine:
   `bridgetest.c` shares video frames the way AVPro does (run it with DXVK-macOS's `d3d11.dll` in
   a test prefix to test the Mac path on Linux),
   `texlimittest.c` runs `texlimit.c` against `fakeunity.c`, a stand-in `UnityPlayer.dll`,
+  `socialtest.c` runs `social.c` against `fakesocial.c`, a stand-in `Match3D.Native.dll` (use a
+  scratch prefix whose `WineBrowser` `Browsers` setting only records the link),
   `tvscratchtest.c` runs `tvscratch.c` against a stand-in game folder (copy the program to
   `GAME/Data/Game/` in an empty scratch folder first),
   `livetest.c` plays a URL through Wine's media engine as AVPro does and times its shutdown (run a

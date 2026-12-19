@@ -6,6 +6,7 @@
 void log_msg(const char *fmt, ...);
 BOOL WINAPI RebornBridgeInstall(void);
 void RebornWasdInstall(HMODULE native);
+void RebornSocialInstall(HMODULE native);
 void RebornTextureLimitInstall(void);
 void RebornTvScratchInstall(void);
 int RebornTvScratchFind(void);

@@ -627,7 +627,8 @@ static DWORD WINAPI patch_thread(void *arg)
         Sleep(200);
     }
     if (!mod) { log_msg("tv patch: Match3D.Native.dll never loaded, nothing patched"); return 0; }
-    RebornWasdInstall(mod);  /* wasd.c */
+    RebornWasdInstall(mod);    /* wasd.c */
+    RebornSocialInstall(mod);  /* social.c: the Reborn Social button without WebView2 */
 
     count = find_sites(mod, 2, sites, imms);
     if (count != 2)

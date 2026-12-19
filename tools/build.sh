@@ -106,10 +106,11 @@ build_wine_dlls
     src/ncrypt/main.c src/ncrypt/stubs.c src/ncrypt/ncrypt.def -lbcrypt
 
 # rebornmf.dll: TV video (backend switch, http/HLS, picture bridge, seeking,
-# clearing what cut-off TV lookups leave), the WASD fixes and the texture limit.
+# clearing what cut-off TV lookups leave), the WASD fixes, the texture limit and
+# the Reborn Social button without WebView2.
 "$CC" -O2 -Wall -shared -s $REPRO -o "$OUT/dlls/rebornmf.dll" \
     src/rebornmf/rebornmf.c src/rebornmf/livestream.c src/rebornmf/d3dbridge.c src/rebornmf/wasd.c \
-    src/rebornmf/texlimit.c src/rebornmf/tvscratch.c src/rebornmf/rebornmf.def \
+    src/rebornmf/texlimit.c src/rebornmf/tvscratch.c src/rebornmf/social.c src/rebornmf/rebornmf.def \
     -lmfplat -lmfuuid -lole32 -loleaut32 -lwinhttp -lws2_32 -luuid -ldxguid
 
 cp tv/reborn_tv_helper.py "$OUT/tv/"

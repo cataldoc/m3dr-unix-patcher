@@ -1227,6 +1227,18 @@ def log_summary(args):
         print("FAIL WASD fix: the runtime build changed, the fix switched itself off")
     elif has("REBORN_WASD_HOSTFIX=0"):
         print("INFO WASD host fix turned off with REBORN_WASD_HOSTFIX=0")
+    # social.c: the Reborn Social button (build 360+) needs WebView2, which can't
+    # draw under Wine; the patch opens the site in the browser instead.
+    if has("social: no WebView2 here, and the browser didn't start"):
+        print("WARN the Reborn Social button couldn't start your web browser; "
+              "open https://social.match3d.top/ yourself")
+    elif has("social: the Reborn Social button opens"):
+        print("OK   the Reborn Social button opens social.match3d.top in your web browser")
+    elif has("social: REBORN_SOCIAL_BROWSER=0"):
+        print("INFO Reborn Social browser fallback turned off with REBORN_SOCIAL_BROWSER=0")
+    elif re.search(r"social: .*the Reborn Social button stays as it is", text):
+        print("WARN the Reborn Social button fallback didn't install (the game's code changed); "
+              "open https://social.match3d.top/ yourself")
     limits = re.findall(r"textures: limit was \d+ \([^)]*\), now \d+ \(([^)]*)\)", text)
     if has("textures: REBORN_TEXTURE_LIMIT=") and "isn't 0 to" in text:
         print("WARN REBORN_TEXTURE_LIMIT must be 0 (full size), 1 (half), 2 (quarter) or 3 (eighth)")
