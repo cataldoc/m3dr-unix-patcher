@@ -13,6 +13,8 @@
   tv-handlers   --prefix P                       are the TV video handlers registered (64-bit view)
   tick-font     --prefix P                       can the launcher's checkbox show its tick
   log-summary   --prefix P                       what the last game session logged
+  tv-lookup     --wine W --prefix P --game-dir D looks up one YouTube video with the game's yt-dlp
+                                                 under Wine, as a TV does (contacts YouTube)
   find-game     [--folders-in D] DIR...          game ZIPs (and folders) in DIRs, full game or launcher only
   game-zip-url  [--offline]                      size and link of the full game's ZIP
   free-space    --need DIR BYTES ...             is there room (exit 1 and a message if not)
@@ -34,10 +36,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -1314,6 +1318,158 @@ def log_summary(args):
         print("WARN a live stream was opened by an unknown Wine media source; it may stop after a few seconds")
 
 
+# A TV link goes to the game's runtime (TvRunner312 in Match3D.Runtime.dll), which looks it up
+# with Data/MediaTools/yt-dlp.exe and these options (the timeouts and retries are ours). When
+# YouTube distrusts an internet connection, it answers such lookups with "Sign in to confirm
+# you're not a bot" while a browser on the same connection still plays the video, and the TV
+# says "video unavailable" before the patch is involved. tv-lookup runs one lookup the same way
+# under the entry's Wine, so "check" can tell that apart from problems on this PC.
+TV_TEST_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw"  # "Me at the zoo", YouTube's first video
+TV_FORMAT = ("best[height<=720][vcodec^=avc1][acodec!=none]/best[height<=720][protocol^=m3u8][acodec!=none]/"
+             "bestvideo[height<=720][vcodec^=avc1][protocol^=m3u8]+bestaudio[protocol^=m3u8]/"
+             "best[height<=720][ext=mp4][acodec!=none]/best[height<=?720][ext=mp4][protocol^=http]"
+             "[vcodec!^=?av01][vcodec!^=?av1][vcodec!^=?vp][acodec!=?none]")
+
+
+def win_path(prefix, path):
+    """path as the prefix's Windows programs see it (the drive with the longest match), or ""."""
+    path = os.path.realpath(path)
+    drives = os.path.join(prefix, "dosdevices")
+    best, root = "", ""
+    for name in sorted(os.listdir(drives)) if os.path.isdir(drives) else []:
+        if len(name) != 2 or name[1] != ":" or not name[0].isalpha():
+            continue
+        target = os.path.realpath(os.path.join(drives, name)).rstrip("/")
+        if (path == target or path.startswith(target + "/")) and (not best or len(target) > len(root)):
+            best, root = name.upper(), target
+    if not best:
+        return ""
+    return best + (path[len(root):].replace("/", "\\") or "\\")
+
+
+def kill_marked(token):
+    """Kills the yt-dlp and deno processes a timed-out lookup left running. Wine passes the
+    environment on to child processes; a wineserver and Wine services that the lookup started
+    have the mark too, so only these two programs are matched, by name."""
+    mark = ("M3DR_TV_LOOKUP=" + token).encode()
+    for pid in os.listdir("/proc") if os.path.isdir("/proc") else []:
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                if mark not in f.read().split(b"\0"):
+                    continue
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                cmd = f.read().split(b"\0")[0].lower()
+            if cmd.endswith((b"yt-dlp.exe", b"deno.exe")):
+                os.kill(int(pid), signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def tv_lookup(args):
+    tools = os.path.join(args.game_dir, "Data", "MediaTools")
+    ytdlp, deno = os.path.join(tools, "yt-dlp.exe"), os.path.join(tools, "deno.exe")
+    if not os.path.isfile(ytdlp):
+        print("INFO not tested: the game has no Data/MediaTools/yt-dlp.exe (it comes with game updates)")
+        return
+    if not os.path.isfile(args.wine):
+        print(f"INFO not tested: Wine not found ({args.wine})")
+        return
+    if not os.path.isfile(os.path.join(args.prefix, "system.reg")):  # Wine would make a new prefix
+        print("INFO not tested: the Wine prefix doesn't exist")
+        return
+    win_ytdlp = win_path(args.prefix, ytdlp)
+    if not win_ytdlp:
+        print("INFO not tested: the game folder has no drive letter in the Wine prefix")
+        return
+    work = tempfile.mkdtemp(prefix="m3dr-tv-lookup.")
+    if not win_path(args.prefix, work):  # a prefix without Z: sees only its own folders
+        shutil.rmtree(work, ignore_errors=True)
+        inside = os.path.join(args.prefix, "drive_c", "windows", "temp")
+        if not os.path.isdir(inside):
+            print("INFO not tested: the Wine prefix has no drive for a temporary folder")
+            return
+        work = tempfile.mkdtemp(prefix="m3dr-tv-lookup.", dir=inside)
+    token = os.urandom(8).hex()
+    name = " (\"Me at the zoo\")" if args.url == TV_TEST_URL else ""
+    print(f"INFO looking up a test video{name} with the game's yt-dlp, as a TV does", flush=True)
+    try:
+        for d in ("temp", "deno"):
+            os.mkdir(os.path.join(work, d))
+        # Wine sets TEMP and TMP from the prefix's registry, whatever Linux says, so a batch
+        # file sets them: yt-dlp unpacks itself there. Paths come in through the environment,
+        # which Wine converts properly, and the batch file stays ASCII.
+        js = ' --js-runtimes "deno:%M3DR_DENO%"' if os.path.isfile(deno) else ""
+        bat = ("@echo off\r\n"
+               'set "TEMP=%M3DR_TEMP%"\r\nset "TMP=%M3DR_TEMP%"\r\n'
+               "set HTTP_PROXY=\r\nset HTTPS_PROXY=\r\nset ALL_PROXY=\r\nset PYTHON=\r\n"
+               '"%M3DR_YTDLP%" --ignore-config --no-plugin-dirs --no-remote-components --no-cookies'
+               " --no-cookies-from-browser --no-cache-dir --no-js-runtimes" + js +
+               " --no-playlist --skip-download --dump-single-json --no-warnings --socket-timeout 15"
+               " --retries 2 --extractor-retries 2 --use-extractors youtube.*,-generic"
+               f' --format "{TV_FORMAT}" "%M3DR_URL%"\r\n')
+        with open(os.path.join(work, "lookup.bat"), "w", newline="") as f:
+            f.write(bat)
+        env = dict(os.environ, WINEPREFIX=args.prefix, WINEDEBUG="-all",
+                   WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d", M3DR_TV_LOOKUP=token,
+                   M3DR_TEMP=win_path(args.prefix, os.path.join(work, "temp")), M3DR_YTDLP=win_ytdlp,
+                   M3DR_DENO=win_path(args.prefix, deno), M3DR_URL=args.url,
+                   DENO_DIR=win_path(args.prefix, os.path.join(work, "deno")), DENO_NO_UPDATE_CHECK="1")
+        # Output goes to files: a wineserver that this run starts keeps pipes open after it ends.
+        started, timed_out = time.monotonic(), False
+        with open(os.path.join(work, "out"), "w+b") as fo, open(os.path.join(work, "err"), "w+b") as fe:
+            p = subprocess.Popen([args.wine, "cmd", "/c", "lookup.bat"], cwd=work, env=env,
+                                 stdin=subprocess.DEVNULL, stdout=fo, stderr=fe)
+            try:
+                p.wait(timeout=args.timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                p.kill()
+                p.wait()
+                for _ in range(2):  # yt-dlp may have been starting deno
+                    kill_marked(token)
+                    time.sleep(0.5)
+            secs = time.monotonic() - started
+            fo.seek(0)
+            fe.seek(0)
+            out, err = fo.read(), fe.read()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    try:
+        info = json.loads(out.decode("utf-8", "replace"))
+    except ValueError:
+        info = None
+    if isinstance(info, dict) and (info.get("url") or info.get("requested_formats")):
+        print(f"OK   YouTube lookups work: the game's yt-dlp found the test video in {secs:.0f} seconds")
+        return
+    lines = [l.strip() for l in err.decode("utf-8", "replace").splitlines() if l.strip()]
+    error = next((l for l in lines if l.startswith("ERROR:")), "")
+    pyi = next((l for l in lines if "[PYI-" in l), "")
+    msg = re.sub(r"^ERROR:\s*", "", error)[:200]
+    if timed_out:
+        print(f"WARN the test lookup took longer than {args.timeout} seconds; the game gives up on a TV link "
+              "after 45, so its TVs would say \"video unavailable\"")
+    elif re.search(r"not a bot", error, re.I):
+        print("WARN YouTube refuses the game's video lookups from this internet connection right now (\"Sign in "
+              "to confirm you're not a bot\"), so most YouTube links on TVs say \"video unavailable\". That's "
+              "YouTube's decision, not the patch: Windows players on the same connection get the same. It "
+              "usually clears by itself; restarting your router can help if that gives you a new internet "
+              "address. Twitch links still work")
+    elif "Requested format is not available" in error:
+        print("WARN YouTube found the test video but offered no version the game can play (\"Requested format "
+              "is not available\"). YouTube's bot check can cause this too. If it lasts, the game's yt-dlp may "
+              "be too old for YouTube, and only a game update fixes that")
+    elif pyi or not lines and not out:
+        print(f"FAIL the game's yt-dlp.exe doesn't start under Wine ({pyi[:200] or 'no output'}), so every TV "
+              "link says \"video unavailable\". Open an issue with \"m3dr-patcher report\"")
+    elif re.search(r"Unable to download (webpage|API)|getaddrinfo|resolve|timed out|unreachable|"
+                   r"Connection (refused|reset|aborted)|TransportError", error, re.I):
+        print(f"WARN couldn't reach YouTube for the test lookup: {msg}")
+    else:
+        print(f"WARN the game's yt-dlp couldn't look up the test video: {msg or (lines[-1][:200] if lines else 'no answer')}")
+
+
 def vercmp(args):
     def key(v):
         return [int(x) if x.isdigit() else x for x in re.split(r"[.\-]", v.lstrip("v"))]
@@ -1350,6 +1506,9 @@ def main():
     s = sub.add_parser("tick-font"); s.add_argument("--prefix", required=True); s.set_defaults(fn=tick_font)
     s = sub.add_parser("log-summary"); s.add_argument("--prefix", required=True)
     s.add_argument("--native-seeking", action="store_true"); s.set_defaults(fn=log_summary)
+    s = sub.add_parser("tv-lookup"); s.add_argument("--wine", required=True); s.add_argument("--prefix", required=True)
+    s.add_argument("--game-dir", required=True); s.add_argument("--url", default=TV_TEST_URL)
+    s.add_argument("--timeout", type=int, default=60); s.set_defaults(fn=tv_lookup)
     s = sub.add_parser("find-game"); s.add_argument("dirs", nargs="+"); s.add_argument("--folders-in", default="")
     s.set_defaults(fn=find_game)
     s = sub.add_parser("game-zip-url"); s.add_argument("--offline", action="store_true"); s.set_defaults(fn=game_zip_url)

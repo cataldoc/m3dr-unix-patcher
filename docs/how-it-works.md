@@ -241,6 +241,35 @@ except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below).
   for as long as a lookup runs, so it never touches a running lookup. It deletes the folder,
   without following links, and closes the lock. The log says `tv lookups: deleted _MEFF51.tmp`.
   After a failed lookup the launcher refuses the same link for 60 seconds.
+- **YouTube's bot check** (nothing the patch can fix). The launcher runs yt-dlp with
+  `--no-cookies` and Reborn's own `deno.exe` as its JavaScript runtime. When YouTube distrusts an
+  internet connection, its player API answers every client yt-dlp tries with `LOGIN_REQUIRED`,
+  "Sign in to confirm you're not a bot", while a browser on the same connection, not signed in,
+  still plays the video (yt-dlp issue #15865) *(seen from one connection on 2026-12-18 and 19, for
+  most videos; a few popular ones still resolved)*. The launcher's server then answers the game
+  with 502 and the TV says "video unavailable"; the DLL never sees the link. Windows players on the
+  same connection get the same, as they use the same yt-dlp. The patch doesn't look YouTube links
+  up itself: that would need the player's Google cookies, which Reborn deliberately doesn't send,
+  or a plugin that imitates a browser's tokens, and the lookups don't run in the game process,
+  where the DLL is.
+  Instead `check` runs one lookup the way the launcher does (`m3dr_tool.py tv-lookup`): the
+  game's yt-dlp under the entry's Wine with the launcher's options, for YouTube's first video, "Me
+  at the zoo". It goes through a batch file that sets `TEMP` and `TMP`, because Wine takes those
+  from the prefix's registry whatever Linux says, and yt-dlp unpacks itself there: into a new
+  folder in `/tmp`, deleted afterwards, never into `extract-312`. The answer tells a refusal
+  ("not a bot"), no usable format, no connection, a lookup slower than the game waits, and a
+  yt-dlp that doesn't start under Wine apart. After 60 seconds it stops the lookup's yt-dlp and
+  deno processes, found by a variable in their environment (Wine passes it on to child
+  processes) and by name, so a wineserver or Wine services that the lookup started keep running.
+  `--offline` leaves the lookup out, and `report` saves its result as `tv-lookup.txt` *(not
+  released yet)*.
+  Two things to watch. The game's yt-dlp 2026.08.19 can't solve YouTube's current player
+  (`a.addOnDisposeCallback is not a function` in deno; yt-dlp issue #18123, fixed in 2026.11.23).
+  That doesn't matter while the stream the game picks, the visionOS client's 720p HLS, needs no
+  solving. And yt-dlp 2026.12.12 doesn't start under Wine at all: "Security validation failure:
+  unexpected name of application's home directory". Its PyInstaller checks the name of the folder
+  it unpacks into, which Wine's `GetTempFileName` names `_ME….tmp`. If Reborn ships such a
+  yt-dlp, every TV lookup fails under Wine, and `check` reports it as a ✗.
 
 Limits: a plain MP4 link starts once its whole video is downloaded (usually a few seconds), and a
 seek past what's downloaded of an HLS video waits for the download. Live streams stop for about 3
@@ -481,7 +510,7 @@ with `flatpak-spawn --host python3 ...`. That needs `python3` and `ffmpeg` on th
 ## How "check" knows whether a game update broke something
 
 `m3dr-patcher check` (and the end of every install and update) reads the game files and looks for
-everything the DLL patches, without starting the game:
+everything the DLL patches, without starting the game or changing anything:
 
 - the Lutris entry's Wine, its `ntdll.dll`, its `WINE_SKIP_TLS_CALLBACKS` and
   `WINE_ALIGNED_DLL_CACHE`, the registered TV handlers and the page-aligned DLL copies;
@@ -489,7 +518,10 @@ everything the DLL patches, without starting the game:
   `tested_runtime` in `manifest.json`;
 - the two `videoApi = WinRT` instructions (the same byte pattern the DLL uses);
 - the WASD movement code, the five Unity function pointers it calls and the two host checks the
-  WASD fix skips, searched for with the same byte patterns the DLL uses.
+  WASD fix skips, searched for with the same byte patterns the DLL uses;
+- whether YouTube answers the game's video lookups: one lookup with the game's own yt-dlp
+  (section 4, "YouTube's bot check"). Only `check` itself does this, not the check at the end of
+  an install or update, and not with `--offline` *(not released yet)*.
 
 On a Mac it also looks at the app, the launcher and the private Python and ffmpeg.
 

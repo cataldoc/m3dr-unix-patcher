@@ -8,7 +8,9 @@ software it needs, and the fixes that make it work.
 
 - ✅ the game starts (without it, it freezes on current Wine and Proton);
 - ✅ the launcher installs game updates;
-- ✅ in-game TVs play YouTube and other links, with seeking and synced positions;
+- ✅ in-game TVs play YouTube and other links, with seeking and synced positions (YouTube
+  sometimes refuses the game's lookups for a while; see
+  [If something goes wrong](#if-something-goes-wrong));
 - ✅ WASD movement works, also in rooms you host.
 
 > [!NOTE]
@@ -133,7 +135,8 @@ the patches"**:
   [tell us](https://github.com/kinragiez/m3dr-unix-patcher/issues).
 
 The part **"Last game session"** shows what the patch did the last time you played: TVs, WASD,
-how many TV links played.
+how many TV links played. On Linux, the part **"YouTube lookups"** looks up one YouTube video the
+way a TV does, and says whether YouTube answers. *(Not released yet.)*
 
 ## If something goes wrong
 
@@ -146,6 +149,7 @@ how many TV links played.
    | The game stays on version 303 and never updates | The game still asks the developers' old update server for updates. Paste the install line again and let it fix the problems. After you say yes, it makes the developers' own fix: it changes two lines in the game's `Data/projectchat.client.json` and keeps a copy of the old file. The next start updates the game. |
    | The game freezes before its window appears | Run `./m3dr-patcher update`. Lutris probably isn't using the patch's Wine (`wine-11.23-amd64-m3dr`) for the game any more. |
    | TVs show the link but stay black, or say "video unavailable" | Wait a few seconds: a video starts while it downloads, and live streams (Twitch, YouTube live) play too. A patch older than 1.3.0 starts a video only once it's downloaded, says "video unavailable" when that takes longer than 45 seconds, and plays no live streams: paste the install line again to update it. If no TV ever plays, the patcher's check lists what's missing. |
+   | **YouTube** links on TVs say "video unavailable", but Twitch links play | YouTube is refusing the game's video lookups from your internet connection for now: it asks the game to "confirm you're not a bot". That's YouTube's side, not the patch: the game looks links up with its own tool, and players on Windows on the same connection get the same. Some popular videos still play. It usually goes away by itself, but that can take more than a day; restarting your router can help if your internet provider then gives you a new address. On Linux, the patcher's check tests this: run the patcher again and look at the part **"YouTube lookups"**. *(Not released yet.)* |
    | A Twitch TV freezes in its first half minute, or later at an ad | Twitch shows its ads at a different picture size, and Wine's video player stops where the size changes. Since 1.3.1 the patch handles Twitch's ads: a TV started during an ad shows it and then switches to the stream by itself, and during an ad break later on the TV keeps its picture and goes on afterwards. With an older patch, put the link on the TV again once the ad is over, or paste the install line again to update it. |
    | **Every** TV says "video unavailable", whatever the link | A TV lookup that was cut off (the game closed during it, or it took longer than 45 seconds) left a folder behind, and the game's launcher won't look up any link while it's there. The patch deletes that folder by itself within a few seconds while the game runs; a patch older than 1.3.0 doesn't, so paste the install line again to update it. To delete it by hand, close the game, open the hidden folder `.local/tv-tools-cache/extract-312` in the game folder (Ctrl+H shows hidden folders in most file managers) and delete the folder whose name starts with `_ME` and ends in `.tmp`. |
    | The launcher's **Play automatically after updating** box never shows a tick | The box works, but Wine couldn't draw its tick, so it looks empty whether it's on or off. Paste the install line again and let it update: the patch adds fonts that have the tick. If it still looks empty, install the DejaVu fonts (`fonts-dejavu-core`, `dejavu-sans-fonts` or `ttf-dejavu`). |
@@ -301,8 +305,10 @@ this as a ✗. Any of the three choices fixes it.
 <details>
 <summary><b>Log files and more problems</b></summary>
 
-`check` only reads files. Run it while the game is closed if you want the "last game session"
-part to include your latest session.
+`check` changes nothing. It reads files, and for the part "YouTube lookups" it runs the game's
+own yt-dlp once under the game's Wine, as a TV does, which contacts YouTube; `--offline` leaves
+that out *(not released yet)*. Run it while the game is closed if you want the "last game
+session" part to include your latest session.
 
 | Log | Where |
 | --- | --- |
@@ -335,6 +341,13 @@ part to include your latest session.
   `_MEI…` as on Windows. When a lookup is cut off, the folder stays, and the launcher refuses every
   later lookup until it's gone. Since 1.3.0 the patch deletes it by itself as soon as no lookup is
   running; with an older patch, delete it while the game is closed.
+- **YouTube links say "video unavailable"**, while Twitch links play: the game looks up each
+  link with its own `Data/MediaTools/yt-dlp.exe`, without cookies. When YouTube distrusts an
+  internet connection, it answers such lookups with "Sign in to confirm you're not a bot"
+  (yt-dlp issue [#15865](https://github.com/yt-dlp/yt-dlp/issues/15865)), while a browser on the
+  same connection still plays the video. The TV gives up before the patch ever sees the link.
+  `check` looks up YouTube's first video, "Me at the zoo", that way and shows YouTube's answer,
+  and `report` saves it as `tv-lookup.txt` *(not released yet)*.
 - **"Match3D Reborn is running"** during `update` or `uninstall`: replacing the DLLs while the
   game runs could crash it, so the patcher waits.
 

@@ -29,7 +29,7 @@ SELF_DIR="$(dirname "$SELF")"
 ORIG_ARGS=("$@")
 
 CMD="" GAME_DIR="" PREFIX="" PATCH_SRC="" WINE_TARBALL="" LUTRIS_KIND="" ASSUME_YES=0 OFFLINE=0
-PROBLEMS=0 WARNINGS=0 PATCH="" TMP="" UNPACK="" WINE_READY=0
+PROBLEMS=0 WARNINGS=0 PATCH="" TMP="" UNPACK="" WINE_READY=0 TV_LOOKUP_DONE=0
 
 # ------------------------------------------------------------------ output --
 
@@ -91,14 +91,16 @@ Commands:
   install     set everything up: the game (downloaded when it isn't on this
               PC yet), Lutris, Wine 11.23, the Wine prefix, the patches and
               the Lutris entry
-  check       check the setup and whether the current game build still matches
-              the patches (nothing is changed)
+  check       check the setup, whether the current game build still matches
+              the patches, and whether YouTube answers the game's video
+              lookups (nothing is changed)
   update      download the newest patch and apply it to every Match3D Reborn
               entry in Lutris, then check (asks before moving an entry from
               Wine 8.3 to Wine 11.23, and before moving a game stuck on
               version 303 to the current update server)
   uninstall   remove what the patcher added (asks about each part)
-  report      collect logs into a .tar.gz for a bug report
+  report      collect logs and a test YouTube lookup into a .tar.gz for a bug
+              report
   help        show this help
 
 Options:
@@ -112,7 +114,8 @@ Options:
                       downloading the newest release
   --wine-tarball FILE use a local wine-11.23-amd64.tar.xz instead of downloading
   --offline           don't download anything; use what was downloaded before
-                      (and don't update m3dr-patcher itself)
+                      (and don't update m3dr-patcher itself or test a YouTube
+                      lookup)
   -y, --yes           answer every question with its default
   --version           print the version
 
@@ -1311,6 +1314,18 @@ check_last_session() {  # check_last_session PREFIX ROUTE
     done < <(tool log-summary --prefix "$1" ${native[@]+"${native[@]}"})
 }
 
+# One YouTube lookup the way a TV does it: the game's own yt-dlp under the entry's Wine. It tells
+# YouTube refusing this internet connection apart from problems on this PC (docs/how-it-works.md,
+# section 4). It contacts YouTube and takes a few seconds, so only "check" runs it, once.
+check_tv_lookup() {  # check_tv_lookup WINE_BIN PREFIX GAME_FOLDER
+    local level text
+    step "YouTube lookups"
+    [ -n "$1" ] || { info "not tested: the entry uses Lutris's default Wine"; return 0; }
+    while read -r level text; do
+        case "$level" in OK) ok "$text" ;; WARN) warn "$text" ;; FAIL) bad "$text" ;; *) info "$text" ;; esac
+    done < <(tool tv-lookup --wine "$1" --prefix "$2" --game-dir "$3")
+}
+
 check_entry() {  # check_entry INDEX
     local i="$1" name id cfg pfx exe line route
     name="$(entry_field "$i" name)" id="$(entry_field "$i" id)" cfg="$(entry_field "$i" configpath)"
@@ -1359,6 +1374,11 @@ cmd_check() {
     [ -n "$GAME_DIR" ] && check_runtime
     local pfx; pfx="$(entry_field 0 prefix)"
     [ -n "$pfx" ] && check_last_session "$pfx" "$(entry_route 0)"
+    local exe; exe="$(entry_field 0 exe)"
+    if [ "$CMD" = check ] && [ "$OFFLINE" = 0 ] && [ "$TV_LOOKUP_DONE" = 0 ] && [ -n "$pfx" ] && [ -n "$exe" ]; then
+        TV_LOOKUP_DONE=1
+        check_tv_lookup "$(entry_wine 0)" "$pfx" "$(dirname "$exe")"
+    fi
     summary
     [ "$PROBLEMS" = 0 ]
 }
@@ -1594,7 +1614,7 @@ cmd_report() {
     find_game_dir || true
     detect_lutris || true
     tmpdir
-    local out pfx user
+    local out pfx user wine
     out="$HOME/m3dr-report-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$out"
     say "Collecting logs into $out ..."
@@ -1609,6 +1629,12 @@ cmd_report() {
         for f in "$pfx/drive_c/users/$user/AppData/Local/Temp/rebornmf.log" "$pfx/drive_c/users/$user/Temp/rebornmf.log"; do
             [ -n "$pfx" ] && [ -f "$f" ] && { cp "$f" "$out/" 2>/dev/null; break; }
         done
+        # "check --offline" above leaves the YouTube lookup out.
+        wine="$(entry_wine 0 2>/dev/null)"
+        if [ "$OFFLINE" = 0 ] && [ -n "$pfx" ] && [ -n "$wine" ] && [ -n "$GAME_DIR" ]; then
+            say "Looking up a YouTube test video with the game's yt-dlp ..."
+            ( tool tv-lookup --wine "$wine" --prefix "$pfx" --game-dir "$GAME_DIR" ) >"$out/tv-lookup.txt" 2>&1
+        fi
     fi
     cp "$HOME/.cache/match3d-reborn-tv/helper.log" "$out/tv-helper.log" 2>/dev/null
     if [ -n "$GAME_DIR" ] && [ -d "$GAME_DIR/.local" ]; then

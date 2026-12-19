@@ -23,7 +23,9 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
 - `tools/m3dr_tool.py`: its helper (Python standard library; PyYAML if present). Subcommands:
   `lutris-paths`, `lutris-find`, `lutris-add`, `lutris-remove`, `lutris-check`, `lutris-set`
   (updates an existing entry's config), `runtime`, `reg-file`, `tv-handlers` and `tick-font`
-  (read the prefix's registry), `log-summary`, `vercmp`, and for getting the game (both
+  (read the prefix's registry), `log-summary`, `tv-lookup` (one YouTube lookup with the game's
+  yt-dlp under the entry's Wine, for `check` and `report`; Linux only, it finds its processes in
+  `/proc`), `vercmp`, and for getting the game (both
   patchers; it runs after `get_patch`): `find-game` (full game or launcher-only ZIPs and
   folders), `game-zip-url` (the full game's link, from the newest launcher on the update server),
   `free-space`, `unpack-game`, and `update-channel` (moves a game stuck on version 303 to the
@@ -114,7 +116,11 @@ keep it as it is. To test `self_update`, point `M3DR_LATEST_URL` at a folder lai
 release (`file:///path`, with `m3dr-patcher` and `m3dr-patcher.sha256`); the patch download uses
 it too.
 
-`check` only reads, so it's safe against a real install:
+`check` changes nothing, so it's safe against a real install. It reads files, and runs one
+YouTube lookup with the game's yt-dlp in the entry's prefix (in a temporary folder in `/tmp`);
+`--offline` leaves that out. To test `tv-lookup`'s messages, put a stand-in `yt-dlp.exe` (any
+MinGW program that prints yt-dlp's error lines) into `Data/MediaTools` of an empty folder and pass
+that folder as `--game-dir`, with a scratch prefix.
 
 ```bash
 ./m3dr-patcher check --patch-dir build/m3dr-linux-patch --offline
