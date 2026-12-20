@@ -358,7 +358,7 @@ Parallels 27 have dropped Intel *(verified)*.
 | MediaFoundation playback through GStreamer | GStreamer comes with Gcenx's Wine | not needed |
 | ffmpeg/python TV download helper | the same script, with the patcher's private ffmpeg and Python (or the Mac's own) | not needed |
 | `rebornmf.dll` Reborn Social in the browser, Browse poses downloads | the same DLL; Reborn Social opens in the Mac's browser | not needed |
-| Microsoft Edge WebView2 (`m3dr-patcher webview2`: Reborn Social and Browse poses inside the game) | not offered: not tested on a Mac; the `win8` setting for it is in every prefix | WebView2 comes with Windows |
+| Microsoft Edge WebView2 (`m3dr-patcher webview2`: Reborn Social and Browse poses inside the game) | offered as a test (`bash m3dr-patcher-macos webview2`, the Setup app's menu; a new install asks, default no), with the same pinned installer and settings; not tried on a Mac yet. Not released yet | WebView2 comes with Windows |
 
 ## Doing it by hand
 

@@ -479,7 +479,10 @@ that Wine's task scheduler runs every session. They would keep the prefix busy a
 closes and update WebView2 past the tested version, so the patcher deletes the two tasks and sets
 the `edgeupdate` and `edgeupdatem` services to start only on demand (`Start` = 3). `check` reports
 whether WebView2 is installed and set up, and `update` puts these settings back when they're gone.
-The Mac patcher doesn't offer WebView2: it hasn't been tested on a Mac. Since patch 1.4.0.
+Since patch 1.4.0. The Mac patcher offers WebView2 the same way (`bash m3dr-patcher-macos
+webview2`, the Setup app's menu, and a new install asks), with the installer in
+`~/Library/Application Support/m3dr-unix-patcher/downloads/`. On a Mac that's a test: it hasn't
+been tried on one yet. Not released yet.
 
 The site itself has its own login, so it works in an ordinary browser.
 
@@ -538,7 +541,7 @@ download the poses you pick". `src/rebornmf/tests/winhttptest.c` puts a stand-in
 | DXVK 2.6.2 (if Lutris doesn't have it) | `<Lutris data>/runtime/dxvk/v2.6.2/` |
 | Lutris entry | a row in `<Lutris data>/pga.db` (backed up first as `pga.db.m3dr-backup-<time>`) and `<Lutris config>/games/match3d-reborn-<time>.yml`. `update` rewrites the `.yml` only where it has to, after a backup (`.yml.m3dr-backup-<time>`) and only while Lutris is closed |
 | Wine prefix | `~/Games/match3d-reborn-prefix/` by default; `rebornmf.dll` in its `system32` (and `ncrypt.dll` on Wine 8.3), registry keys, a drive letter, and `m3dr-patch.json` (patch and Wine version) |
-| Microsoft Edge WebView2, only with `m3dr-patcher webview2` | `<prefix>/drive_c/Program Files (x86)/Microsoft/` (`EdgeWebView`, `EdgeUpdate`, `EdgeCore`); its installer goes to `~/.local/share/m3dr-linux-patcher/downloads/` and is deleted after the install (section 10) |
+| Microsoft Edge WebView2, only with `m3dr-patcher webview2` | `<prefix>/drive_c/Program Files (x86)/Microsoft/` (`EdgeWebView`, `EdgeUpdate`, `EdgeCore`); its installer goes to `~/.local/share/m3dr-linux-patcher/downloads/` (Mac: `~/Library/Application Support/m3dr-unix-patcher/downloads/`) and is deleted after the install (section 10) |
 | Page-aligned copies of the game's big DLLs | `<prefix>/drive_c/ProgramData/m3dr-dll-cache/`, made when the game first loads them (section 6) |
 | Patch files and TV helper | `~/.local/share/m3dr-linux-patcher/` |
 | The game, when the patcher downloads it | the ZIP in `~/Downloads` (deleted after unpacking if you say yes), the game in `~/Games/Match3D-Reborn` by default |

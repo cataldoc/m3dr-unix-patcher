@@ -72,6 +72,9 @@ of itself, then offers:
 - **Check for problems and updates**: checks the setup and offers to repair what's wrong or to
   install a newer patch.
 - **Start Match3D Reborn**.
+- **Reborn Social inside the game (WebView2)**: installs Microsoft Edge WebView2 into the game's
+  Windows folder, so Reborn Social and Browse poses open inside the game. A 295 MB download from
+  Microsoft. On a Mac this is still a test (see Known problems). Not released yet.
 - **Make a bug report**: saves the logs in one file in your home folder.
 - **Remove Match3D Reborn**: asks about each part. Your game folder is never touched.
 
@@ -94,6 +97,7 @@ What the setup adds:
 | The Match3D Reborn patch | the fixes that make the game work under Wine | 1 MB |
 | A Windows folder for the game, `~/Games/match3d-reborn-prefix` | your login and settings, and disk copies of the game's biggest files that save memory | about 1.4 GB |
 | The apps **Match3D Reborn** and **Match3D Reborn Setup** | start the game; check, update or remove the setup | |
+| Microsoft Edge WebView2, only if you say yes (a test on the Mac; not released yet) | opens Reborn Social and Browse poses inside the game | 295 MB download, about 1.3 GB |
 | Match3D Reborn itself | the setup downloads it from the developers' server (9 GB) and unpacks it to `~/Games/Match3D-Reborn` | about 11 GB |
 
 Everything except Rosetta stays in your home folder, and Python, ffmpeg, Wine and DXVK stay in
@@ -131,6 +135,11 @@ Mac, such as Boot Camp or Parallels Desktop.
   Finder, press Cmd+Shift+. to show hidden folders, open `.local/tv-tools-cache/extract-312` and
   delete the folder whose name starts with `_ME` and ends in `.tmp`.
 - **Wine's other graphics mode** (OpenGL) doesn't work: the game stops with a graphics error.
+- **Reborn Social opens in your web browser, and Browse poses does nothing.** Both need Microsoft
+  Edge WebView2 in the game's Windows folder. The setup can install it: open **Match3D Reborn
+  Setup** and choose **Reborn Social inside the game (WebView2)**. It works on Linux but hasn't
+  been tried on a Mac yet. If the windows stay empty or the game has trouble after it, please make
+  a bug report. Not released yet.
 
 ## If something goes wrong
 
@@ -152,8 +161,8 @@ Mac, such as Boot Camp or Parallels Desktop.
 
 Every step also works in Terminal. Run `cd ~` first: that's where the install line saved the
 patcher. `bash m3dr-patcher-macos help` lists the commands: `install`, `run`, `check`, `update`,
-`renderer`, `uninstall`, `report`. `--no-gui` asks in Terminal instead of windows, and `--yes`
-takes every suggested answer without asking.
+`renderer`, `webview2`, `uninstall`, `report`. `--no-gui` asks in Terminal instead of windows,
+and `--yes` takes every suggested answer without asking.
 
 Every run first updates the patcher itself: if the latest release has a newer
 `m3dr-patcher-macos`, it replaces the file and starts again with the same command. `--offline`

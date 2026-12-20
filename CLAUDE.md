@@ -43,8 +43,8 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   `m3dr-patcher` too: patchers before 1.2.0 update themselves only from there.
 - `.github/release-notes.md`: the text of a release that CI creates (the one-line installs).
 - `manifest.json`: the Wine runner, the Wine source for `ntdll.dll` and `mmdevapi.dll`, DXVK,
-  Microsoft's WebView2 installer (`m3dr-patcher webview2`, optional; Linux only), with SHA-256,
-  and `tested_runtime`, the game builds the patch was tested with.
+  Microsoft's WebView2 installer (`webview2` in both patchers, optional; not tried on a Mac yet),
+  with SHA-256, and `tested_runtime`, the game builds the patch was tested with.
 - `src/rebornmf/`: `rebornmf.c` (scheme handlers, TV backend switch, http via the helper),
   `d3dbridge.c` (shared-texture bridge, with its own keyed mutex where DXVK-macOS has none; media
   engine hooks: seeking, and restarting a live stream when AVPro asks or after a Twitch ad,
@@ -65,6 +65,8 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   scratch prefix whose `WineBrowser` `Browsers` setting only records the link),
   `winhttptest.c` runs `winhttp.c` behind a stand-in socket filter (it needs a local web server:
   `python3 -m http.server` and `WINHTTP_TEST_PORT`),
+  `fakewv2.c` stands in for Microsoft's WebView2 installer, to test the patchers' `webview2`
+  steps without the 295 MB download (how to use it is at its top),
   `tvscratchtest.c` runs `tvscratch.c` against a stand-in game folder (copy the program to
   `GAME/Data/Game/` in an empty scratch folder first),
   `livetest.c` plays a URL through Wine's media engine as AVPro does and times its shutdown (run a
@@ -190,7 +192,9 @@ M3DR_TEST_LINUX=1 HOME=/path/to/scratch bash macos/m3dr-patcher-macos install --
 ```
 
 That tests the prefix, patch and launcher steps, not macOS itself: Gatekeeper, Rosetta, MoltenVK,
-the windows' look and bash 3.2 only show up on a Mac.
+the windows' look and bash 3.2 only show up on a Mac. Put a stand-in `pkill` first in `PATH`:
+`apply_patches` stops every running TV helper, the real game's too. To test WebView2's steps
+(either patcher), use `src/rebornmf/tests/fakewv2.c` in place of Microsoft's installer.
 
 To test the windowed flow, add `M3DR_GUI=1` and put a stand-in `osascript` first in `PATH`: a
 script that appends each call's arguments to a log and prints an answer (the default button, which
