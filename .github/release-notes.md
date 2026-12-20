@@ -22,12 +22,15 @@ added to the Mac, and nothing changes before you click **Set up**. Later, the ap
 
 ## What's new
 
-- **The Reborn Social button works.** Since game build 360 it opens Reborn Social inside the
-  game in a Microsoft Edge view, which can't draw anything under Wine, so the button did nothing.
-  Now it opens Reborn Social in your normal web browser; log in there once. **Browse poses** in
-  the pose window has the same cause and still does nothing: its page has to send the chosen pose
-  back to the game, which a browser can't do.
-- Tested with game build 361.
+- **Reborn Social and Browse poses open inside the game** (Linux). The patcher can now install
+  Microsoft Edge WebView2 for the game, with the setting Wine needs to draw it: a new install
+  asks, and `./m3dr-patcher webview2` in the game folder does it later. It's a 295 MB download
+  from Microsoft and takes about 1.3 GB. With it, the poses you pick in Browse poses play too.
+  Without it, Reborn Social still opens in your web browser. The Mac setup doesn't offer it yet.
+- **The check tests YouTube lookups** (Linux). It looks up one YouTube video the way a TV does
+  and says whether YouTube answers, or refuses your internet connection with "confirm you're not
+  a bot", which no patch can change. `./m3dr-patcher report` saves the result too.
+- Tested with game build 366.
 
 See the [README](https://github.com/kinragiez/m3dr-unix-patcher#readme) for details.
 
