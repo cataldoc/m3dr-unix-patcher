@@ -24,6 +24,12 @@
     "url": "https://github.com/doitsujin/dxvk/releases/download/v2.6.2/dxvk-2.6.2.tar.gz",
     "sha256": "17761876556afd55736cb895d184f5a1c55d43350f1b1e3b129f8d28706d7992"
   },
+  "webview2": {
+    "version": "159.0.4402.72",
+    "url": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/d12b912b-206f-4527-a4ae-0133f69b69e6/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+    "sha256": "6cc7c2c8b4b220aac1d593aa80b1bec425933cfc5c57f2a0156409fc13580e01",
+    "size": 295136992
+  },
   "tested_runtime": [
     {
       "release": "reborn-2026.12.11.301",

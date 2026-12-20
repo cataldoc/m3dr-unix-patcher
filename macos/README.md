@@ -137,8 +137,7 @@ Mac, such as Boot Camp or Parallels Desktop.
 1. Open **Match3D Reborn Setup** and choose **Check for problems and updates**. Lines with ✗
    say what's wrong, and the setup offers to repair it. This also fixes a game folder that has
    only the game's launcher (from the website's **Download for Windows** ZIP: the game then says
-   **You must install .NET to run this application**), and a game stuck on version 303 *(not
-   released yet)*.
+   **You must install .NET to run this application**), and a game stuck on version 303.
 2. If the game still doesn't start or looks wrong, choose **Make a bug report** and
    [open an issue](https://github.com/kinragiez/m3dr-unix-patcher/issues) with the file attached.
 

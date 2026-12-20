@@ -1,4 +1,4 @@
-/* Shared between rebornmf.c, d3dbridge.c, wasd.c, texlimit.c and tvscratch.c. */
+/* Shared between the DLL's source files. */
 #ifndef REBORNMF_H
 #define REBORNMF_H
 #include <windows.h>
@@ -7,6 +7,9 @@ void log_msg(const char *fmt, ...);
 BOOL WINAPI RebornBridgeInstall(void);
 void RebornWasdInstall(HMODULE native);
 void RebornSocialInstall(HMODULE native);
+void RebornWinHttpInstall(void);
+/* social.c: mod's import table slot for dll!func, or NULL */
+void **import_slot(HMODULE mod, const char *dll, const char *func);
 void RebornTextureLimitInstall(void);
 void RebornTvScratchInstall(void);
 int RebornTvScratchFind(void);

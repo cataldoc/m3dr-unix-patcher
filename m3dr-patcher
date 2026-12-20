@@ -30,6 +30,7 @@ ORIG_ARGS=("$@")
 
 CMD="" GAME_DIR="" PREFIX="" PATCH_SRC="" WINE_TARBALL="" LUTRIS_KIND="" ASSUME_YES=0 OFFLINE=0
 PROBLEMS=0 WARNINGS=0 PATCH="" TMP="" UNPACK="" WINE_READY=0 TV_LOOKUP_DONE=0
+WV2_VERSION="" WV2_URL="" WV2_SHA="" WV2_SIZE=0 WV2_INSTALLER=""
 
 # ------------------------------------------------------------------ output --
 
@@ -98,6 +99,9 @@ Commands:
               entry in Lutris, then check (asks before moving an entry from
               Wine 8.3 to Wine 11.23, and before moving a game stuck on
               version 303 to the current update server)
+  webview2    install Microsoft Edge WebView2 into the game's Wine prefix, so
+              Reborn Social and Browse poses open inside the game (a 295 MB
+              download from Microsoft, about 1.3 GB on disk; asks first)
   uninstall   remove what the patcher added (asks about each part)
   report      collect logs and a test YouTube lookup into a .tar.gz for a bug
               report
@@ -1195,6 +1199,107 @@ remove_patches() {  # remove_patches WINE_BIN PREFIX (WINE_BIN "": only the file
     ok "patches removed from $pfx"
 }
 
+# --------------------------------------------------------------- WebView2 --
+
+# Microsoft Edge WebView2 is optional. With it, Reborn Social and Browse poses open inside the
+# game; without it, Reborn Social opens in the web browser and Browse poses does nothing. The
+# installer comes from Microsoft; the patch's manifest pins the version and checksum. Wine 11.23
+# draws WebView2 only when it sees Windows 8 (apply_patches sets that in every prefix). Microsoft
+# Edge Update, which the installer adds, is kept from running in the prefix: it would start with
+# every game start and update WebView2 past the tested version. docs/how-it-works.md, part 10.
+
+webview2_state() { tool webview2 --prefix "$1"; }  # missing, or STATE VERSION (m3dr_tool.py)
+
+# Sets WV2_VERSION, WV2_URL, WV2_SHA and WV2_SIZE from the manifest.
+webview2_pin() {
+    local m="$PATCH/manifest.json"
+    WV2_VERSION="$(json_get "$m" webview2.version 2>/dev/null)" && WV2_URL="$(json_get "$m" webview2.url)" \
+        && WV2_SHA="$(json_get "$m" webview2.sha256)" && WV2_SIZE="$(json_get "$m" webview2.size)"
+}
+
+ask_webview2() {  # ask_webview2 PREFIX DEFAULT
+    say "  Microsoft Edge WebView2 lets Reborn Social and Browse poses open inside the game."
+    say "  Without it, Reborn Social opens in your web browser and Browse poses does nothing."
+    say "  It's a $((WV2_SIZE / 1000000)) MB download from Microsoft and takes about 1.3 GB in the Wine prefix."
+    ask "  Install WebView2 into $1?" "$2"
+}
+
+# Waits until the programs in a prefix end, and stops them after SECONDS: Microsoft Edge Update
+# can stay running after WebView2's installer. Only for a prefix the patcher has to itself.
+settle_prefix() {  # settle_prefix WINE_BIN PREFIX SECONDS
+    local server; server="$(dirname "$1")/wineserver"
+    WINEPREFIX="$2" timeout "$3" "$server" -w && return 0
+    WINEPREFIX="$2" "$server" -k
+    WINEPREFIX="$2" "$server" -w
+}
+
+# Windows 8 for WebView2; Microsoft Edge Update's scheduled tasks deleted and its services started
+# only on demand.
+webview2_settings() {  # webview2_settings WINE_BIN PREFIX
+    local bin="$1" pfx="$2"
+    rm -f "$pfx/drive_c/windows/system32/tasks/MicrosoftEdgeUpdateTask"*
+    tool webview2 --prefix "$pfx" --reg-out "$pfx/drive_c/m3dr-webview2.reg" >/dev/null
+    if ! wine_in "$bin" "$pfx" reg import 'C:\m3dr-webview2.reg' /reg:64 >/dev/null 2>&1; then
+        rm -f "$pfx/drive_c/m3dr-webview2.reg"
+        bad "couldn't write WebView2's settings into the Wine registry"
+        return 1
+    fi
+    settle_prefix "$bin" "$pfx" 60
+    rm -f "$pfx/drive_c/m3dr-webview2.reg"
+}
+
+# Downloads the installer into WV2_INSTALLER (going on where a download stopped) and checks it.
+webview2_download() {  # webview2_download PREFIX
+    local dl="$M3DR_HOME/downloads" part got out
+    WV2_INSTALLER="$dl/MicrosoftEdgeWebView2RuntimeInstallerX64-$WV2_VERSION.exe"
+    [ -f "$WV2_INSTALLER" ] && [ "$(sha256 "$WV2_INSTALLER")" = "$WV2_SHA" ] && return 0
+    [ "$OFFLINE" = 1 ] && { warn "WebView2 isn't downloaded yet and --offline was given"; return 1; }
+    mkdir -p "$dl" || { bad "can't create $dl"; return 1; }
+    part="$WV2_INSTALLER.part" got="$(file_size "$WV2_INSTALLER.part")"
+    out="$(tool free-space --need "$dl" $((WV2_SIZE - got)) --need "$1" 1400000000)" \
+        || { bad "not enough disk space for WebView2: $out"; return 1; }
+    info "downloading WebView2 $WV2_VERSION ($((WV2_SIZE / 1000000)) MB) from Microsoft into $dl"
+    if ! download_resume "$WV2_URL" "$part" "$WV2_SIZE"; then
+        bad "the WebView2 download failed. Run the patcher again: it goes on where it stopped. If it keeps"
+        info "failing, Microsoft may no longer offer WebView2 $WV2_VERSION: please open an issue at $ISSUES"
+        return 1
+    fi
+    if [ "$(sha256 "$part")" != "$WV2_SHA" ]; then
+        rm -f "$part"
+        bad "the WebView2 download is damaged or a different build (checksum mismatch)"
+        return 1
+    fi
+    mv -f "$part" "$WV2_INSTALLER"
+}
+
+install_webview2() {  # install_webview2 WINE_BIN PREFIX
+    local bin="$1" pfx="$2" st
+    st="$(webview2_state "$pfx")"
+    case "${st%% *}" in
+        ok) ok "WebView2 ${st#* } is installed and set up"; return 0 ;;
+        blank | updater) wait_prefix_free "$pfx"; webview2_settings "$bin" "$pfx" || return 1 ;;
+        *)
+            webview2_pin || { bad "this patch has no WebView2 download. Run: m3dr-patcher update"; return 1; }
+            webview2_download "$pfx" || return 1
+            wait_prefix_free "$pfx"
+            info "installing WebView2 $WV2_VERSION into $pfx (takes a few minutes)"
+            timeout 900 env WINEPREFIX="$pfx" WINEARCH=win64 WINEDEBUG=-all \
+                WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" "$bin" "$WV2_INSTALLER" /silent /install \
+                >/dev/null 2>&1
+            settle_prefix "$bin" "$pfx" 120
+            st="$(webview2_state "$pfx")"
+            case "${st%% *}" in
+                missing | broken) bad "WebView2's installer didn't install it into $pfx"; return 1 ;;
+            esac
+            webview2_settings "$bin" "$pfx" || return 1
+            rm -f "$WV2_INSTALLER"
+            ;;
+    esac
+    st="$(webview2_state "$pfx")"
+    if [ "${st%% *}" = ok ]; then ok "WebView2 ${st#* } is set up: Reborn Social and Browse poses open inside the game"
+    else bad "WebView2 isn't set up right in $pfx ($st)"; return 1; fi
+}
+
 # ----------------------------------------------------------------- checks --
 
 # Resolves the Wine an entry uses (prints the path).
@@ -1276,6 +1381,15 @@ check_prefix() {  # check_prefix PREFIX GAME_FOLDER ROUTE
     else bad "no drive letter for the game folder: the launcher's updater refuses to run from Z:"; fi
     # WINE_ALIGNED_DLL_CACHE in the Lutris entry (C:/ProgramData/m3dr-dll-cache)
     [ "$route" = legacy ] && return 0
+    local wv2
+    wv2="$(webview2_state "$pfx")"
+    case "${wv2%% *}" in
+        ok) ok "WebView2 ${wv2#* }: Reborn Social and Browse poses open inside the game" ;;
+        blank) warn "WebView2 is installed, but Wine shows it blank (it has to see Windows 8). Run: m3dr-patcher update" ;;
+        updater) warn "Microsoft Edge Update runs in the prefix with every game start and can update WebView2 past the tested version. Run: m3dr-patcher update" ;;
+        broken) warn "WebView2 is registered in the prefix, but its files are missing. Run: m3dr-patcher webview2" ;;
+        *) info "WebView2 isn't installed: Reborn Social opens in your web browser and Browse poses does nothing. To have both inside the game, run: m3dr-patcher webview2" ;;
+    esac
     local cache="$pfx/drive_c/ProgramData/m3dr-dll-cache" n
     n="$(find "$cache" -maxdepth 1 -type f -name '*-1-*.dll' 2>/dev/null | wc -l)"
     if [ "$n" -gt 0 ]; then ok "page-aligned copies of $n big DLLs ($(du -sm "$cache" | cut -f1) MB): they take less memory"
@@ -1477,6 +1591,15 @@ install_new() {
     prepare_prefix " with --prefix"
     apply_patches "$wine" "$PREFIX"
     switch_update_channel "$GAME_DIR"
+    if webview2_pin; then
+        step "Microsoft Edge WebView2 (optional)"
+        case "$(webview2_state "$PREFIX")" in
+            missing* | broken*)
+                if ask_webview2 "$PREFIX" n; then install_webview2 "$wine" "$PREFIX"
+                else info "left out; \"m3dr-patcher webview2\" installs it later"; fi ;;
+            *) install_webview2 "$wine" "$PREFIX" ;;
+        esac
+    fi
     step "Adding Match3D Reborn to Lutris"
     wait_lutris_closed "so it picks up the new game"
     tool lutris-add --db "$LUTRIS_DB" --games "$LUTRIS_GAMES" --game-dir "$GAME_DIR" --prefix "$PREFIX" \
@@ -1564,6 +1687,9 @@ cmd_update() {
             new | same)
                 use_wine
                 apply_patches "$LUTRIS_WINE_DIR/$WINE_NAME/bin/wine" "$pfx"
+                case "$(webview2_state "$pfx")" in
+                    updater* | blank*) install_webview2 "$LUTRIS_WINE_DIR/$WINE_NAME/bin/wine" "$pfx" ;;
+                esac
                 set_entry "$i" ;;
             *) migrate_entry "$i" "$route" ;;
         esac
@@ -1591,7 +1717,10 @@ cmd_uninstall() {
             wine="$LUTRIS_WINE_DIR/$WINE_NAME/bin/wine"
             [ "$(prefix_wine "$pfx")" = "$WINE_VERSION" ] && [ -x "$wine" ] || wine=""
         fi
-        if [ -f "$pfx/system.reg" ] && ask "  Remove the patches from its Wine prefix?" y; then remove_patches "$wine" "$pfx"; fi
+        if [ -f "$pfx/system.reg" ] && ask "  Remove the patches from its Wine prefix?" y; then
+            remove_patches "$wine" "$pfx"
+            [ "$(webview2_state "$pfx")" = missing ] || info "WebView2 stays in the prefix; it goes when the prefix is deleted"
+        fi
         if [ -d "$pfx" ] && ask "  Delete the whole Wine prefix $pfx?" n; then wait_prefix_free "$pfx"; rm -rf "$pfx" && ok "deleted $pfx"; fi
         if ask "  Remove the entry from Lutris?" y; then
             lutris_running && warn "Lutris is open; restart it afterwards"
@@ -1608,6 +1737,32 @@ cmd_uninstall() {
     if [ -d "$M3DR_HOME" ] && ask "Delete the patcher's downloads and the TV helper ($M3DR_HOME)?" n; then
         rm -rf "$M3DR_HOME" && ok "deleted $M3DR_HOME"
     fi
+}
+
+cmd_webview2() {
+    find_game_dir || true
+    ensure_lutris || exit 1
+    find_entries
+    local n i pfx wine st
+    n="$(entry_count)"
+    [ "$n" != 0 ] || die "Match3D Reborn isn't in Lutris yet. Run: m3dr-patcher install"
+    webview2_pin || die "this patch has no WebView2 download. Run: m3dr-patcher update"
+    for ((i = 0; i < n; i++)); do
+        pfx="$(entry_field "$i" prefix)" wine="$(entry_wine "$i")"
+        step "WebView2 for \"$(entry_field "$i" name)\" (id $(entry_field "$i" id))"
+        [ -n "$pfx" ] && [ -f "$pfx/system.reg" ] || { bad "the entry has no Wine prefix"; continue; }
+        case "$(entry_route "$i")" in
+            new | same) ;;
+            *) bad "WebView2 needs Wine ${WINE_VERSION#wine-}, which this entry doesn't use yet. Run \"m3dr-patcher update\" first"; continue ;;
+        esac
+        st="$(webview2_state "$pfx")"
+        case "${st%% *}" in
+            missing | broken) ask_webview2 "$pfx" y || { info "left out"; continue; } ;;
+        esac
+        install_webview2 "$wine" "$pfx"
+    done
+    summary
+    [ "$PROBLEMS" = 0 ]
 }
 
 cmd_report() {
@@ -1652,7 +1807,7 @@ cmd_report() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        install | check | update | uninstall | report) CMD="$1" ;;
+        install | check | update | webview2 | uninstall | report) CMD="$1" ;;
         help | -h | --help) usage; exit 0 ;;
         --version) say "m3dr-patcher $PATCHER_VERSION"; exit 0 ;;
         --game-dir) GAME_DIR="${2:?--game-dir needs a folder}"; shift ;;
@@ -1697,5 +1852,6 @@ case "$CMD" in
             [ -r /dev/tty ] && [ "$ASSUME_YES" = 0 ] && ask "Apply the newest patch to fix what can be fixed?" y && { PROBLEMS=0 WARNINGS=0; cmd_update; }
         } ;;
     update) cmd_update ;;
+    webview2) detect_pm; cmd_webview2 ;;
     uninstall) cmd_uninstall ;;
 esac

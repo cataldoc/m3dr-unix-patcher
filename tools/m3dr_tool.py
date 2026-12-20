@@ -12,6 +12,7 @@
                                                  (with --prefix: also the launcher checkbox's fonts)
   tv-handlers   --prefix P                       are the TV video handlers registered (64-bit view)
   tick-font     --prefix P                       can the launcher's checkbox show its tick
+  webview2      --prefix P [--reg-out F]         is WebView2 installed and set up (F: its settings)
   log-summary   --prefix P                       what the last game session logged
   tv-lookup     --wine W --prefix P --game-dir D looks up one YouTube video with the game's yt-dlp
                                                  under Wine, as a TV does (contacts YouTube)
@@ -1028,24 +1029,44 @@ TICK_FONTS = ["DejaVuSans.ttf,DejaVu Sans", "NotoSansSymbols2-Regular.ttf,Noto S
 MAC_FONT_DIRS = ["/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts"]
 
 
-def wine_reg_string(path, key, name):
-    """A string value (str, str(2) or str(7)) from a Wine registry file such as
-    system.reg, unescaped (a list's strings end in NUL characters), or None."""
-    want = key.lower()
-    inside = False
+def reg_values(path, keys):
+    """{key: {value name: the text after "name"=}} from a Wine registry file such as system.reg,
+    for the KEYS asked for, all in lower case (keys that aren't there are left out)."""
+    want = {k.lower() for k in keys}
+    found, cur = {}, None
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if line.startswith("["):
-                inside = line[1:line.find("]")].replace("\\\\", "\\").lower() == want
-            elif inside:
-                m = re.match(r'"((?:[^"\\]|\\.)*)"=str(?:\([27]\))?:"(.*)"\s*$', line)
-                if m and m.group(1).lower() == name.lower():
-                    return re.sub(r'\\(x[0-9a-fA-F]{1,4}|[0-7]{1,3}|.)', lambda e: (
-                        chr(int(e.group(1)[1:], 16)) if e.group(1)[0] == "x" else
-                        chr(int(e.group(1), 8)) if e.group(1)[0] in "01234567" else
-                        {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
-                         "e": "\x1b"}.get(e.group(1), e.group(1))), m.group(2))
-    return None
+                k = line[1:line.find("]")].replace("\\\\", "\\").lower()
+                cur = found.setdefault(k, {}) if k in want else None
+            elif cur is not None:
+                m = re.match(r'"((?:[^"\\]|\\.)*)"=(.*?)\s*$', line)
+                if m:
+                    cur[m.group(1).lower()] = m.group(2)
+    return found
+
+
+def reg_str(raw):
+    """A string value (plain, str(2) or str(7)) from reg_values, unescaped (a list's strings end
+    in NUL characters), or None."""
+    m = re.match(r'(?:str(?:\([27]\))?:)?"(.*)"$', raw or "")
+    if not m:
+        return None
+    return re.sub(r'\\(x[0-9a-fA-F]{1,4}|[0-7]{1,3}|.)', lambda e: (
+        chr(int(e.group(1)[1:], 16)) if e.group(1)[0] == "x" else
+        chr(int(e.group(1), 8)) if e.group(1)[0] in "01234567" else
+        {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+         "e": "\x1b"}.get(e.group(1), e.group(1))), m.group(1))
+
+
+def reg_dword(raw):
+    m = re.match(r"dword:([0-9a-fA-F]{8})$", raw or "")
+    return int(m.group(1), 16) if m else None
+
+
+def wine_reg_string(path, key, name):
+    """A string value from a Wine registry file (reg_str), or None."""
+    return reg_str(reg_values(path, [key]).get(key.lower(), {}).get(name.lower()))
 
 
 def tahoma_link(prefix):
@@ -1094,6 +1115,73 @@ def tick_font(args):
     print("ok" if files & have else "nofont")
 
 
+# Microsoft Edge WebView2 in the prefix is optional ("m3dr-patcher webview2" installs it): the game
+# shows Reborn Social and Browse poses in it. Wine 11.23 draws it only when msedgewebview2.exe
+# sees Windows 8 (reg_file sets that in every prefix). Its installer also adds Microsoft Edge
+# Update, which would run in the prefix at every game start (two scheduled tasks and the
+# edgeupdate service) and update WebView2 past the tested version. docs/how-it-works.md, part 10.
+WV2_CLIENT = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+WV2_APPDEFAULTS = r"Software\Wine\AppDefaults\msedgewebview2.exe"
+WV2_LOCATION = r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application"
+EDGE_SERVICES = ("edgeupdate", "edgeupdatem")
+EDGE_TASKS = "MicrosoftEdgeUpdateTask*"
+
+
+def webview2_state(prefix):
+    """{"state", "version", "services"}. state: missing; or, with the version, broken (registered
+    but its files are gone), blank (Wine draws it blank: no Windows 8 setting), updater (Microsoft
+    Edge Update still runs in the prefix) or ok. services: Edge Update's services in the prefix."""
+    machine = [f"Software\\Wow6432Node\\{WV2_CLIENT}", f"Software\\{WV2_CLIENT}"]
+    services = [f"System\\ControlSet001\\Services\\{s}" for s in EDGE_SERVICES]
+    out = {"state": "missing", "version": "", "services": []}
+    try:
+        hklm = reg_values(os.path.join(prefix, "system.reg"), machine + services)
+    except OSError:
+        return out
+    try:
+        hkcu = reg_values(os.path.join(prefix, "user.reg"), [f"Software\\{WV2_CLIENT}", WV2_APPDEFAULTS])
+    except OSError:
+        hkcu = {}
+    out["services"] = [s for s in EDGE_SERVICES if f"system\\controlset001\\services\\{s}" in hklm]
+    for regs, key in [(hklm, k) for k in machine] + [(hkcu, f"Software\\{WV2_CLIENT}")]:
+        values = regs.get(key.lower(), {})
+        version = reg_str(values.get("pv")) or ""
+        if version and version != "0.0.0.0":
+            break
+    else:
+        return out
+    out["version"] = version
+    location = reg_str(values.get("location")) or WV2_LOCATION
+    exe = os.path.join(prefix, "drive_c", *location[3:].split("\\"), version, "msedgewebview2.exe")
+    tasks = glob.glob(os.path.join(prefix, "drive_c", "windows", "system32", "tasks", EDGE_TASKS))
+    auto = [s for s in out["services"]
+            if reg_dword(hklm[f"system\\controlset001\\services\\{s}"].get("start")) == 2]
+    if not location.lower().startswith("c:\\") or not os.path.isfile(exe):
+        out["state"] = "broken"
+    elif (reg_str(hkcu.get(WV2_APPDEFAULTS.lower(), {}).get("version")) or "").lower() != "win8":
+        out["state"] = "blank"
+    elif tasks or auto:
+        out["state"] = "updater"
+    else:
+        out["state"] = "ok"
+    return out
+
+
+def webview2(args):
+    """Prints the state and the version (webview2_state). --reg-out FILE also writes the .reg file
+    that sets what WebView2 needs: Windows 8 for msedgewebview2.exe and Microsoft Edge Update's
+    services started only on demand (the patcher deletes Edge Update's scheduled tasks itself)."""
+    st = webview2_state(args.prefix)
+    if args.reg_out:
+        lines = ["Windows Registry Editor Version 5.00", "",
+                 f"[HKEY_CURRENT_USER\\{WV2_APPDEFAULTS}]", '"Version"="win8"', ""]
+        for s in st["services"]:
+            lines += [f"[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\{s}]", '"Start"=dword:00000003', ""]
+        with open(args.reg_out, "w", encoding="utf-16") as f:
+            f.write("\r\n".join(lines) + "\r\n")
+    print(f"{st['state']} {st['version']}".strip())
+
+
 def reg_file(args):
     """The .reg file that registers the TV handlers, or (--uninstall) removes
     them. Import it with "reg import FILE /reg:64": the paths below then name
@@ -1129,6 +1217,9 @@ def reg_file(args):
         # (missing in Wine 8.3) unless the launcher sees Windows 8.1. Kept on
         # Wine 11.23, where it was tested that way.
         lines += ["[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\Match3D Reborn.exe]", '"Version"="win81"', ""]
+        # WebView2 (Reborn Social, Browse poses) draws on Wine 11.23 only when it sees Windows 8.
+        # Without WebView2 in the prefix this does nothing.
+        lines += [f"[HKEY_CURRENT_USER\\{WV2_APPDEFAULTS}]", '"Version"="win8"', ""]
     if args.prefix:
         lines += tick_font_lines(args.prefix, args.uninstall)
     with open(args.out, "w", encoding="utf-16") as f:  # UTF-16 with BOM, like regedit
@@ -1231,11 +1322,19 @@ def log_summary(args):
         print("FAIL WASD fix: the runtime build changed, the fix switched itself off")
     elif has("REBORN_WASD_HOSTFIX=0"):
         print("INFO WASD host fix turned off with REBORN_WASD_HOSTFIX=0")
-    # social.c: the Reborn Social button (build 360+) needs WebView2, which can't
-    # draw under Wine; the patch opens the site in the browser instead.
+    # social.c: the Reborn Social button and Browse poses (build 360+) need WebView2. Without
+    # it the patch opens the site in the browser; with it (it draws if Wine reports Windows 8
+    # to msedgewebview2.exe) it keeps the game's picture off the view.
+    wv2_views = set(re.findall(r"social: Reborn(Social|Library)View\d* opens in WebView2", text))
     if has("social: no WebView2 here, and the browser didn't start"):
         print("WARN the Reborn Social button couldn't start your web browser; "
               "open https://social.match3d.top/ yourself")
+    elif wv2_views:
+        names = " and ".join(n for k, n in (("Social", "Reborn Social"), ("Library", "Browse poses"))
+                             if k in wv2_views)
+        print(f"OK   {names} opened inside the game (WebView2)")
+    elif has("social: the Reborn Social button opens") and "(WebView2 installed now)" in text:
+        print("OK   WebView2 is installed: Reborn Social and Browse poses open inside the game")
     elif has("social: the Reborn Social button opens"):
         print("OK   the Reborn Social button opens social.match3d.top in your web browser")
     elif has("social: REBORN_SOCIAL_BROWSER=0"):
@@ -1243,6 +1342,16 @@ def log_summary(args):
     elif re.search(r"social: .*the Reborn Social button stays as it is", text):
         print("WARN the Reborn Social button fallback didn't install (the game's code changed); "
               "open https://social.match3d.top/ yourself")
+    # winhttp.c: Browse poses downloads with WinHTTP, which the runtime's socket filter stops
+    # under Wine unless the patch connects it with ConnectEx.
+    if has("winhttp: a download couldn't connect"):
+        print("WARN a Browse poses download couldn't reach match3d.top (check your connection)")
+    elif has("winhttp: WinHTTP connects with ConnectEx"):
+        print("OK   Browse poses can download the poses you pick")
+    elif has("winhttp: REBORN_WINHTTP_CONNECTEX=0"):
+        print("INFO Browse poses download fix turned off with REBORN_WINHTTP_CONNECTEX=0")
+    elif has("Browse poses can't download"):
+        print("WARN the Browse poses download fix didn't install; picked poses won't play")
     limits = re.findall(r"textures: limit was \d+ \([^)]*\), now \d+ \(([^)]*)\)", text)
     if has("textures: REBORN_TEXTURE_LIMIT=") and "isn't 0 to" in text:
         print("WARN REBORN_TEXTURE_LIMIT must be 0 (full size), 1 (half), 2 (quarter) or 3 (eighth)")
@@ -1416,24 +1525,34 @@ def tv_lookup(args):
                    M3DR_TEMP=win_path(args.prefix, os.path.join(work, "temp")), M3DR_YTDLP=win_ytdlp,
                    M3DR_DENO=win_path(args.prefix, deno), M3DR_URL=args.url,
                    DENO_DIR=win_path(args.prefix, os.path.join(work, "deno")), DENO_NO_UPDATE_CHECK="1")
-        # Output goes to files: a wineserver that this run starts keeps pipes open after it ends.
-        started, timed_out = time.monotonic(), False
-        with open(os.path.join(work, "out"), "w+b") as fo, open(os.path.join(work, "err"), "w+b") as fe:
-            p = subprocess.Popen([args.wine, "cmd", "/c", "lookup.bat"], cwd=work, env=env,
-                                 stdin=subprocess.DEVNULL, stdout=fo, stderr=fe)
-            try:
-                p.wait(timeout=args.timeout)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                p.kill()
-                p.wait()
-                for _ in range(2):  # yt-dlp may have been starting deno
-                    kill_marked(token)
-                    time.sleep(0.5)
-            secs = time.monotonic() - started
-            fo.seek(0)
-            fe.seek(0)
-            out, err = fo.read(), fe.read()
+        # The lookup draws nothing. Under a Wine virtual desktop, each program Wine starts sets up
+        # OpenGL (EGL), the first one (start.exe) in 32 bits, and 32-bit Mesa can abort there
+        # with std::bad_alloc before yt-dlp starts. Pointing EGL at no driver skips that.
+        env["__EGL_VENDOR_LIBRARY_FILENAMES"] = os.path.join(work, "no-egl.json")
+        for attempt in (1, 2):
+            # Output goes to files: a wineserver that this run starts keeps pipes open after it ends.
+            started, timed_out = time.monotonic(), False
+            with open(os.path.join(work, "out"), "w+b") as fo, open(os.path.join(work, "err"), "w+b") as fe:
+                p = subprocess.Popen([args.wine, "cmd", "/c", "lookup.bat"], cwd=work, env=env,
+                                     stdin=subprocess.DEVNULL, stdout=fo, stderr=fe)
+                try:
+                    p.wait(timeout=args.timeout)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                    p.kill()
+                    p.wait()
+                    for _ in range(2):  # yt-dlp may have been starting deno
+                        kill_marked(token)
+                        time.sleep(0.5)
+                secs = time.monotonic() - started
+                fo.seek(0)
+                fe.seek(0)
+                out, err = fo.read(), fe.read()
+            # Wine itself stopped before yt-dlp said anything: once more.
+            wine_died = (not timed_out and not out.strip() and b"ERROR:" not in err and b"[PYI-" not in err
+                         and re.search(rb"terminate called|std::bad_alloc|Unhandled exception", err))
+            if not wine_died:
+                break
     finally:
         shutil.rmtree(work, ignore_errors=True)
     try:
@@ -1450,6 +1569,9 @@ def tv_lookup(args):
     if timed_out:
         print(f"WARN the test lookup took longer than {args.timeout} seconds; the game gives up on a TV link "
               "after 45, so its TVs would say \"video unavailable\"")
+    elif wine_died:  # the game starts yt-dlp itself, without this step
+        print(f"INFO not tested: Wine stopped while starting the test lookup, before yt-dlp ran "
+              f"({lines[-1][:120] if lines else 'no message'}). Run the check again")
     elif re.search(r"not a bot", error, re.I):
         print("WARN YouTube refuses the game's video lookups from this internet connection right now (\"Sign in "
               "to confirm you're not a bot\"), so most YouTube links on TVs say \"video unavailable\". That's "
@@ -1504,6 +1626,8 @@ def main():
     s.add_argument("--prefix", default=""); s.add_argument("--uninstall", action="store_true"); s.set_defaults(fn=reg_file)
     s = sub.add_parser("tv-handlers"); s.add_argument("--prefix", required=True); s.set_defaults(fn=tv_handlers)
     s = sub.add_parser("tick-font"); s.add_argument("--prefix", required=True); s.set_defaults(fn=tick_font)
+    s = sub.add_parser("webview2"); s.add_argument("--prefix", required=True); s.add_argument("--reg-out", default="")
+    s.set_defaults(fn=webview2)
     s = sub.add_parser("log-summary"); s.add_argument("--prefix", required=True)
     s.add_argument("--native-seeking", action="store_true"); s.set_defaults(fn=log_summary)
     s = sub.add_parser("tv-lookup"); s.add_argument("--wine", required=True); s.add_argument("--prefix", required=True)

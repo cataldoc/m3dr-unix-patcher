@@ -261,8 +261,13 @@ except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below).
   yt-dlp that doesn't start under Wine apart. After 60 seconds it stops the lookup's yt-dlp and
   deno processes, found by a variable in their environment (Wine passes it on to child
   processes) and by name, so a wineserver or Wine services that the lookup started keep running.
-  `--offline` leaves the lookup out, and `report` saves its result as `tv-lookup.txt` *(not
-  released yet)*.
+  The lookup's programs get no OpenGL driver (`__EGL_VENDOR_LIBRARY_FILENAMES` names a file that
+  doesn't exist). They draw nothing, but under a Wine virtual desktop (Lutris's "Windowed
+  (virtual desktop)") every program Wine starts sets up OpenGL, the first one being a 32-bit
+  `start.exe`, and on an RX 9070 with Mesa 26.2 that aborted about one time in three
+  (`std::bad_alloc`) before yt-dlp ran. If Wine still stops that early, the lookup runs once more,
+  then says "not tested". The game starts yt-dlp itself, from a 64-bit program, without that step.
+  `--offline` leaves the lookup out, and `report` saves its result as `tv-lookup.txt`.
   Two things to watch. The game's yt-dlp 2026.08.19 can't solve YouTube's current player
   (`a.addOnDisposeCallback is not a function` in deno; yt-dlp issue #18123, fixed in 2026.11.23).
   That doesn't matter while the stream the game picks, the visionOS client's 720p HLS, needs no
@@ -452,12 +457,29 @@ and puts a Microsoft Edge WebView2 view into it (the WebView2 loader is built in
 prefix has no WebView2 runtime, so the thread gives up and nothing happens. **Browse poses**
 (`RebornLibraryView44`, Reborn's pose library) works the same way.
 
-Installing the WebView2 runtime doesn't help on Wine 11.23 (tested with WebView2 159): it starts,
-loads the page and runs its scripts, but it can't draw anything. Its GPU process fails to create
-its Direct3D 11 device under DXVK, and its software drawing needs DirectComposition, which Wine
-only has as a stub (`DCompositionCreateDevice` returns `E_NOTIMPL`). The GPU process exits six
-times and WebView2 quits. Chromium switches (`--no-sandbox`, `--disable-gpu`,
-`--disable-direct-composition`, ANGLE on Vulkan or SwiftShader) don't change that.
+With the WebView2 runtime installed, Wine 11.23 (tested with WebView2 159) starts it, and it loads
+the page and runs its scripts, but by default it can't draw anything. Its GPU process fails to
+create its Direct3D 11 device under DXVK, and its software drawing needs DirectComposition, which
+Wine only has as a stub (`DCompositionCreateDevice` returns `E_NOTIMPL`). The GPU process exits
+six times and WebView2 quits. Chromium switches (`--no-sandbox`, `--disable-gpu`,
+`--disable-direct-composition`, ANGLE on Vulkan or SwiftShader) don't change that. What does:
+Wine telling `msedgewebview2.exe` that it runs on Windows 8 (`Version` = `win8` in
+`HKCU\Software\Wine\AppDefaults\msedgewebview2.exe`, WineHQ bug 58921). Edge then draws without
+DirectComposition, and both views work in the game with the two fixes below.
+
+**WebView2 is optional.** `m3dr-patcher webview2` installs it, and a new install asks (the answer
+defaults to no). The patcher downloads Microsoft's standalone installer for WebView2 159 (295 MB;
+the version, link and SHA-256 are under `webview2` in `manifest.json`) into
+`~/.local/share/m3dr-linux-patcher/downloads/`, runs it silently in the prefix with the entry's
+Wine (`/silent /install`), checks the `pv` value afterwards and deletes the installer. WebView2
+takes about 1.3 GB in the prefix. Every patched prefix gets the `win8` setting; without WebView2
+it does nothing. The installer also adds Microsoft Edge Update: a service (`edgeupdate`, started
+with the prefix) and two scheduled tasks (`MicrosoftEdgeUpdateTaskMachine*` in `system32/tasks`)
+that Wine's task scheduler runs every session. They would keep the prefix busy after the game
+closes and update WebView2 past the tested version, so the patcher deletes the two tasks and sets
+the `edgeupdate` and `edgeupdatem` services to start only on demand (`Start` = 3). `check` reports
+whether WebView2 is installed and set up, and `update` puts these settings back when they're gone.
+The Mac patcher doesn't offer WebView2: it hasn't been tested on a Mac. Since patch 1.4.0.
 
 The site itself has its own login, so it works in an ordinary browser.
 
@@ -476,15 +498,37 @@ clicks within two seconds open one browser tab.
   section), turns it into a 7-byte `nop` before the failed window returns, and puts the original
   bytes back once the game's thread has ended. If that code changed, the browser still opens and
   the game shows its message.
-- With WebView2 installed (a future Wine that can draw it), the game's own view is left alone.
-- **Browse poses** is left as it is: its page hands the chosen pose to the game through
-  WebView2's message channel, which a browser doesn't have.
+- With WebView2 installed, the game's own views (Social and Browse poses) are used, with one
+  change (since patch 1.4.0): the game window has no `WS_CLIPCHILDREN`, and under Wine the game's
+  picture (DXVK presenting to that window) then covers its child windows, so the view flashes up
+  and is gone. The hook adds `WS_CLIPCHILDREN` to the game window just before the view is
+  created. `check` reports "Reborn Social opened inside the game (WebView2)".
+- Without WebView2, **Browse poses** is left as it is: its page hands the chosen pose to the game
+  through WebView2's message channel, which a browser doesn't have.
 - `REBORN_SOCIAL_BROWSER=0` in the environment turns this off. `check` reports it ("the Reborn
   Social button opens social.match3d.top in your web browser").
 - `src/rebornmf/tests/socialtest.c` runs `social.c` against `fakesocial.c`, a stand-in with the
   same instructions after its window call (build lines at the top).
 
 Since patch 1.3.2.
+
+**Browse poses downloads** (since patch 1.4.0). A pose picked in Browse poses (build 366) reaches
+the game as a WebView2 message (`use:` and the pose's id); the game closes the window and
+downloads the pose with WinHTTP from `https://match3d.top/api/reborn/addons/v1/motion41/<id>`
+into `%LOCALAPPDATA%\Match3D\PoseCache44`, then plays it. Under Wine that download failed at once
+with `ERROR_WINHTTP_CANNOT_CONNECT`, so no pose ever played. `Match3D.Native.dll` hooks
+`ws2_32`'s `connect` and `WSAConnect` for the whole game process and refuses connections to
+anything but the computer itself and a few allowed addresses (the game's own traffic goes through
+the launcher's relay on 127.0.0.1); it writes each decision to `.local/runtime-observation.jsonl`
+as a `socket` event with `"blocked":true` or `false`. On Windows the pose downloads work, so the
+filter doesn't stop WinHTTP there. Wine's WinHTTP calls `connect`, and the filter refuses it.
+
+`rebornmf.dll` ([src/rebornmf/winhttp.c](../src/rebornmf/winhttp.c)) points `connect` in Wine's
+`winhttp.dll` import table at a function that connects with `ConnectEx` instead, which the filter
+doesn't hook. Only WinHTTP's connections change; everything else in the game still goes through
+the filter. `REBORN_WINHTTP_CONNECTEX=0` turns this off. `check` reports "Browse poses can
+download the poses you pick". `src/rebornmf/tests/winhttptest.c` puts a stand-in filter on
+`connect` and downloads from a local web server with and without the fix (build lines at the top).
 
 ## What the patcher writes where
 
@@ -494,6 +538,7 @@ Since patch 1.3.2.
 | DXVK 2.6.2 (if Lutris doesn't have it) | `<Lutris data>/runtime/dxvk/v2.6.2/` |
 | Lutris entry | a row in `<Lutris data>/pga.db` (backed up first as `pga.db.m3dr-backup-<time>`) and `<Lutris config>/games/match3d-reborn-<time>.yml`. `update` rewrites the `.yml` only where it has to, after a backup (`.yml.m3dr-backup-<time>`) and only while Lutris is closed |
 | Wine prefix | `~/Games/match3d-reborn-prefix/` by default; `rebornmf.dll` in its `system32` (and `ncrypt.dll` on Wine 8.3), registry keys, a drive letter, and `m3dr-patch.json` (patch and Wine version) |
+| Microsoft Edge WebView2, only with `m3dr-patcher webview2` | `<prefix>/drive_c/Program Files (x86)/Microsoft/` (`EdgeWebView`, `EdgeUpdate`, `EdgeCore`); its installer goes to `~/.local/share/m3dr-linux-patcher/downloads/` and is deleted after the install (section 10) |
 | Page-aligned copies of the game's big DLLs | `<prefix>/drive_c/ProgramData/m3dr-dll-cache/`, made when the game first loads them (section 6) |
 | Patch files and TV helper | `~/.local/share/m3dr-linux-patcher/` |
 | The game, when the patcher downloads it | the ZIP in `~/Downloads` (deleted after unpacking if you say yes), the game in `~/Games/Match3D-Reborn` by default |
@@ -521,7 +566,7 @@ everything the DLL patches, without starting the game or changing anything:
   WASD fix skips, searched for with the same byte patterns the DLL uses;
 - whether YouTube answers the game's video lookups: one lookup with the game's own yt-dlp
   (section 4, "YouTube's bot check"). Only `check` itself does this, not the check at the end of
-  an install or update, and not with `--offline` *(not released yet)*.
+  an install or update, and not with `--offline`.
 
 On a Mac it also looks at the app, the launcher and the private Python and ffmpeg.
 

@@ -5,8 +5,9 @@
  * Edge WebView2 view. A click starts a thread that registers the window class
  * "RebornSocialView43", creates a child window of the game window and puts WebView2 into it.
  * A Wine prefix has no WebView2 runtime, so the thread gives up and the button does nothing.
- * Installing the runtime doesn't help either: WebView2 loads the page but draws through
- * DirectComposition, which Wine 11.23 doesn't have (its GPU process exits until WebView2 quits).
+ * With the runtime installed, WebView2 draws through DirectComposition, which Wine 11.23 doesn't
+ * have (its GPU process exits until WebView2 quits), unless Wine tells msedgewebview2.exe it runs
+ * on Windows 8: then it draws without DirectComposition.
  *
  * This wraps user32!CreateWindowExW in Match3D.Native.dll's import table. When the runtime asks
  * for a "RebornSocialView..." window and no WebView2 runtime is installed, it opens
@@ -28,6 +29,11 @@
  * "Browse poses" (RebornLibraryView44) uses WebView2 the same way, but its page sends the chosen
  * pose to the game through WebView2, so a browser can't stand in for it; it is left alone.
  *
+ * When WebView2 is installed, both views are left to WebView2, with one change: the game window
+ * has no WS_CLIPCHILDREN, and under Wine the game's picture (DXVK presenting to that window) then
+ * covers its child windows, so the view flashes up and is gone. The hook adds WS_CLIPCHILDREN to
+ * the game window before the view is created.
+ *
  * REBORN_SOCIAL_BROWSER=0 turns this off.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -38,6 +44,7 @@
 #include "rebornmf.h"
 
 #define SOCIAL_CLASS L"RebornSocialView"
+#define LIBRARY_CLASS L"RebornLibraryView"
 #define SOCIAL_URL L"https://social.match3d.top/"
 #define WEBVIEW2_CLIENT L"Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -199,12 +206,46 @@ static void open_in_browser(void)
     else log_msg("social: no WebView2 here, and the browser didn't start (error %ld)", (long)r);
 }
 
+static BOOL starts_with(LPCWSTR s, LPCWSTR prefix)
+{
+    return !wcsncmp(s, prefix, wcslen(prefix));
+}
+
+/* Keeps the game's picture off the WebView2 view that is about to become a child of parent. */
+static void make_room_for_view(LPCWSTR cls, HWND parent)
+{
+    static LONG logged_social, logged_library;
+    LONG *logged = starts_with(cls, SOCIAL_CLASS) ? &logged_social : &logged_library;
+    LONG_PTR style;
+
+    if (!parent || !IsWindow(parent)) return;
+    style = GetWindowLongPtrW(parent, GWL_STYLE);
+    if (style & WS_CLIPCHILDREN)
+    {
+        if (!InterlockedExchange(logged, 1))
+            log_msg("social: %ls opens in WebView2 (the game window already leaves room for it)", cls);
+        return;
+    }
+    SetWindowLongPtrW(parent, GWL_STYLE, style | WS_CLIPCHILDREN);
+    if (!InterlockedExchange(logged, 1))
+        log_msg("social: %ls opens in WebView2; the game window now leaves room for it "
+                "(style %08lx -> %08lx)", cls, (unsigned long)style,
+                (unsigned long)GetWindowLongPtrW(parent, GWL_STYLE));
+}
+
 static HWND WINAPI hook_create(DWORD ex, LPCWSTR cls, LPCWSTR name, DWORD style, int x, int y,
                                int w, int h, HWND parent, HMENU menu, HINSTANCE inst, LPVOID param)
 {
     BYTE *store;
 
-    if (IS_INTRESOURCE(cls) || wcsncmp(cls, SOCIAL_CLASS, wcslen(SOCIAL_CLASS)) || webview2_installed())
+    if (IS_INTRESOURCE(cls) || (!starts_with(cls, SOCIAL_CLASS) && !starts_with(cls, LIBRARY_CLASS)))
+        return orig_create(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
+    if (webview2_installed())
+    {
+        make_room_for_view(cls, parent);
+        return orig_create(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
+    }
+    if (!starts_with(cls, SOCIAL_CLASS))
         return orig_create(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
     open_in_browser();
     if ((store = find_fail_path(__builtin_return_address(0))) && silence_fail_store(store))
@@ -217,7 +258,7 @@ static HWND WINAPI hook_create(DWORD ex, LPCWSTR cls, LPCWSTR name, DWORD style,
 }
 
 /* mod's import slot for dll!func. */
-static void **find_import_slot(HMODULE mod, const char *dll, const char *func)
+void **import_slot(HMODULE mod, const char *dll, const char *func)
 {
     const BYTE *base = (const BYTE *)mod;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
@@ -262,7 +303,7 @@ void RebornSocialInstall(HMODULE native)
         log_msg("social: REBORN_SOCIAL_BROWSER=0, the Reborn Social button stays as it is");
         return;
     }
-    if (!(slot = find_import_slot(native, "user32.dll", "CreateWindowExW")))
+    if (!(slot = import_slot(native, "user32.dll", "CreateWindowExW")))
     {
         log_msg("social: Match3D.Native.dll doesn't import CreateWindowExW, "
                 "the Reborn Social button stays as it is");

@@ -28,6 +28,7 @@ static volatile BYTE *flag;
 static const BYTE *store;   /* the fake runtime's flag store */
 static BYTE store_bytes[7];
 static LPTHREAD_START_ROUTINE social_thread;
+static const WCHAR **fake_class;
 static BYTE flag_at_end;    /* the flag right when the threads ended, before anything could clear it */
 static int failed;
 
@@ -37,8 +38,17 @@ static DWORD run_clicks(int n)
     DWORD code = 99;
     HANDLE t[4];
 
+    DWORD until = GetTickCount() + 5000;
+    MSG msg;
+
     for (int i = 0; i < n; i++) t[i] = CreateThread(NULL, 0, social_thread, NULL, 0, NULL);
-    WaitForMultipleObjects(n, t, TRUE, 5000);
+    /* Like the game's main thread, keep handling messages: a child window's creation and a style
+     * change on the game window send messages to the thread that owns the game window. */
+    while (WaitForMultipleObjects(n, t, TRUE, 0) == WAIT_TIMEOUT && GetTickCount() < until)
+    {
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 20, QS_ALLINPUT);
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+    }
     flag_at_end = *flag;
     GetExitCodeThread(t[0], &code);
     for (int i = 0; i < n; i++) CloseHandle(t[i]);
@@ -64,6 +74,7 @@ int main(void)
     HMODULE fake = LoadLibraryA("fakesocial.dll");
     BOOL off = GetEnvironmentVariableA("REBORN_SOCIAL_BROWSER", NULL, 0) > 0;
     DWORD code;
+    HWND game;
 
     if (!fake) { printf("FAIL no fakesocial.dll\n"); return 1; }
     flag = (volatile BYTE *)GetProcAddress(fake, "fake_fail_flag");
@@ -75,6 +86,15 @@ int main(void)
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"RebornSocialView43";
     RegisterClassW(&wc);
+    wc.lpszClassName = L"RebornLibraryView44";
+    RegisterClassW(&wc);
+    wc.lpszClassName = L"FakeGameWindow";
+    RegisterClassW(&wc);
+    /* The game window, without WS_CLIPCHILDREN like Unity's. */
+    game = CreateWindowExW(0, L"FakeGameWindow", L"game", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240,
+                           NULL, NULL, wc.hInstance, NULL);
+    *(HWND *)GetProcAddress(fake, "fake_parent") = game;
+    fake_class = (const WCHAR **)GetProcAddress(fake, "fake_class");
     RegDeleteTreeW(HKEY_CURRENT_USER, WV2_KEY);
 
     RebornSocialInstall(fake);
@@ -105,10 +125,24 @@ int main(void)
     code = run_clicks(2);
     expect("both failed, flag not set, code back", code == 1 && !flag_at_end && store_back());
 
-    printf("click 6 with WebView2 installed: the window is created as usual\n");
+    printf("Browse poses without WebView2: left alone\n");
+    *fake_class = L"RebornLibraryView44";
+    code = run_click();
+    expect("the window was created, the game window unchanged",
+           code == 0 && !*flag && !(GetWindowLongPtrW(game, GWL_STYLE) & WS_CLIPCHILDREN));
+    *fake_class = L"RebornSocialView43";
+
+    printf("click 6 with WebView2 installed: the window is created, the game window leaves room\n");
     RegSetKeyValueW(HKEY_CURRENT_USER, WV2_KEY, L"pv", REG_SZ, L"159.0.4402.72", sizeof(L"159.0.4402.72"));
     code = run_click();
     expect("the window was created", code == 0 && *flag == 0);
+    expect("the game window has WS_CLIPCHILDREN", (GetWindowLongPtrW(game, GWL_STYLE) & WS_CLIPCHILDREN) != 0);
+
+    printf("Browse poses with WebView2 installed (game window already has it)\n");
+    *fake_class = L"RebornLibraryView44";
+    code = run_click();
+    expect("the window was created", code == 0 && *flag == 0);
+    *fake_class = L"RebornSocialView43";
     RegDeleteTreeW(HKEY_CURRENT_USER, WV2_KEY);
 
     printf("%s\n", failed ? "FAILED" : "ALL PASSED");

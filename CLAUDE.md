@@ -22,8 +22,9 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   the same function.
 - `tools/m3dr_tool.py`: its helper (Python standard library; PyYAML if present). Subcommands:
   `lutris-paths`, `lutris-find`, `lutris-add`, `lutris-remove`, `lutris-check`, `lutris-set`
-  (updates an existing entry's config), `runtime`, `reg-file`, `tv-handlers` and `tick-font`
-  (read the prefix's registry), `log-summary`, `tv-lookup` (one YouTube lookup with the game's
+  (updates an existing entry's config), `runtime`, `reg-file`, `tv-handlers`, `tick-font` and
+  `webview2` (read the prefix's registry; `webview2 --reg-out` also writes WebView2's settings),
+  `log-summary`, `tv-lookup` (one YouTube lookup with the game's
   yt-dlp under the entry's Wine, for `check` and `report`; Linux only, it finds its processes in
   `/proc`), `vercmp`, and for getting the game (both
   patchers; it runs after `get_patch`): `find-game` (full game or launcher-only ZIPs and
@@ -41,8 +42,9 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   `releases/latest/download/m3dr-patcher` and `m3dr-patcher-macos`. The patch keeps a copy of
   `m3dr-patcher` too: patchers before 1.2.0 update themselves only from there.
 - `.github/release-notes.md`: the text of a release that CI creates (the one-line installs).
-- `manifest.json`: the Wine runner, the Wine source for `ntdll.dll` and `mmdevapi.dll`, DXVK, with
-  SHA-256, and `tested_runtime`, the game builds the patch was tested with.
+- `manifest.json`: the Wine runner, the Wine source for `ntdll.dll` and `mmdevapi.dll`, DXVK,
+  Microsoft's WebView2 installer (`m3dr-patcher webview2`, optional; Linux only), with SHA-256,
+  and `tested_runtime`, the game builds the patch was tested with.
 - `src/rebornmf/`: `rebornmf.c` (scheme handlers, TV backend switch, http via the helper),
   `d3dbridge.c` (shared-texture bridge, with its own keyed mutex where DXVK-macOS has none; media
   engine hooks: seeking, and restarting a live stream when AVPro asks or after a Twitch ad,
@@ -51,14 +53,18 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   `livestream.c` (plays a live stream's growing recording and marks Wine's media source as
   live, or a video's growing
   download), `tvscratch.c` (deletes the `_ME*.tmp` folders a cut-off TV lookup leaves in the
-  launcher's yt-dlp folder, which stop every later lookup), `social.c` (the Reborn Social button
-  opens the site in the browser, since WebView2 can't draw under Wine). `tests/` holds small
+  launcher's yt-dlp folder, which stop every later lookup), `social.c` (without WebView2 the
+  Reborn Social button opens the site in the browser; with it, the game window leaves room for
+  the Social and Browse poses views), `winhttp.c` (WinHTTP connects with `ConnectEx`, past the
+  runtime's socket filter, so Browse poses can download a picked pose). `tests/` holds small
   Windows programs that exercise the DLL under Wine:
   `bridgetest.c` shares video frames the way AVPro does (run it with DXVK-macOS's `d3d11.dll` in
   a test prefix to test the Mac path on Linux),
   `texlimittest.c` runs `texlimit.c` against `fakeunity.c`, a stand-in `UnityPlayer.dll`,
   `socialtest.c` runs `social.c` against `fakesocial.c`, a stand-in `Match3D.Native.dll` (use a
   scratch prefix whose `WineBrowser` `Browsers` setting only records the link),
+  `winhttptest.c` runs `winhttp.c` behind a stand-in socket filter (it needs a local web server:
+  `python3 -m http.server` and `WINHTTP_TEST_PORT`),
   `tvscratchtest.c` runs `tvscratch.c` against a stand-in game folder (copy the program to
   `GAME/Data/Game/` in an empty scratch folder first),
   `livetest.c` plays a URL through Wine's media engine as AVPro does and times its shutdown (run a
@@ -210,6 +216,7 @@ use a `PATH` without `ffmpeg` in it.
 | The mmdevapi change (`src/mmdevapi/`) | nothing else (as for ntdll). `check` in the Mac patcher recognises a patched `mmdevapi.dll` by its trace text `new default: `; keep that string. To test on Linux, give a test build a fake device list (default index, hidden device) and run a program that registers an `IMMNotificationClient`; Wine loads builtin DLLs from its own folder, so swap the DLL in a full copy of the runner (symlinked copies resolve back to the original) |
 | The Mac's private Python (`MAC_PY_*` in `macos/m3dr-patcher-macos`) | both archives' SHA-256 from the python-build-standalone release's `SHA256SUMS`, the version in `docs/macos.md` (sources) |
 | The Mac's private ffmpeg (`MAC_FF_*`) | both ZIPs' SHA-256 (the `.sha256` next to each on ffmpeg.martin-riedl.de), the version in `macos/README.md` and in the window texts (`show_plan`) |
+| WebView2 version (`webview2` in `manifest.json`) | URL, SHA-256 and size of Microsoft's standalone x64 installer (`https://go.microsoft.com/fwlink/?linkid=2124701` redirects to the newest; pin the redirect's target, and check its Microsoft signature). Test it in game (Reborn Social and Browse poses draw and a picked pose plays) and update the version in [docs/how-it-works.md](docs/how-it-works.md) section 10 and the README. The settings it needs (`WV2_*`, `EDGE_*` in `tools/m3dr_tool.py`) are tested on Wine 11.23 only |
 | The update server's links or keys (`CHANNEL_*`, `OLD_CHANNEL_*` in `tools/m3dr_tool.py`) | [docs/how-it-works.md](docs/how-it-works.md) section 9 |
 | The full game's link known at release (`GAME_ZIP_URL`) | nothing else; `game-zip-url` reads the newest link from the launcher first. Update it when the developers publish a new full game ZIP, so a patcher whose lookup fails still gets a working link |
 | Anything users download | `PATCHER_VERSION` in `m3dr-patcher` (the release tag must be `v` + that); `PATCHER_VERSION` in `macos/m3dr-patcher-macos` when the Mac script changes. A release for a Mac-only change still needs `m3dr-patcher`'s version raised, since CI checks the tag against it. Installed patchers update themselves only to a higher `PATCHER_VERSION`, so a release whose script changed must raise it. Docs that describe an unreleased change say "isn't released yet" / "Not released yet": remove those notes in the release commit |

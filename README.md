@@ -84,8 +84,10 @@ It does these steps for you, and asks before each bigger one:
    Your other Wine versions and games stay as they are.
 5. **Creates a Windows folder for the game** (a "Wine prefix", in `~/Games/match3d-reborn-prefix`)
    and puts the patch's files and settings into it.
-6. **Adds Match3D Reborn to Lutris**, ready to start.
-7. **Checks everything** and prints a summary: ✓ means fine, **!** is worth a look, ✗ needs
+6. **Offers Microsoft Edge WebView2**, if you want it: with it, Reborn Social and Browse poses
+   open inside the game. It's a 295 MB download from Microsoft and takes about 1.3 GB.
+7. **Adds Match3D Reborn to Lutris**, ready to start.
+8. **Checks everything** and prints a summary: ✓ means fine, **!** is worth a look, ✗ needs
    fixing (the line says how).
 
 It never changes the game's own files, with one exception that it asks about first: a game stuck
@@ -107,7 +109,7 @@ about it:
 | **TVs stay on "Loading video…"** | The game asks for a Windows 10 video player that Wine doesn't have. While the game runs, the patch switches it to the video player Wine does support. That player can't stream YouTube-style links, so a small helper program downloads each video with [ffmpeg](https://ffmpeg.org/) first and hands the game an ordinary video file. |
 | **TVs play sound but no picture.** | The video player passes each frame to the game through shared graphics memory, which Wine can't share. The patch copies each frame across instead. |
 | **WASD doesn't move you in rooms you host.** | The game's own movement code doesn't run while you host the room you're in. The patch skips that check. It also ignores Ctrl and Alt keys that Wine forgot to release, which blocked WASD too. |
-| **The Reborn Social button does nothing.** | Reborn Social opens inside the game in a Microsoft Edge view, which can't draw anything under Wine: Wine lacks a part of Windows that the view needs. Since 1.3.2 the patch opens Reborn Social in your normal web browser instead; log in there once. **Browse poses** in the pose window has the same cause, and a browser can't stand in for it, so it still does nothing. |
+| **The Reborn Social button does nothing.** | Reborn Social opens inside the game in a Microsoft Edge view (WebView2), which isn't part of Wine. Since 1.3.2 the patch opens Reborn Social in your normal web browser instead; log in there once. **Browse poses** in the pose window needs that view too, and a browser can't stand in for it. Since 1.4.0 the patcher can install WebView2 for the game (it asks; `./m3dr-patcher webview2` does it later), with the Windows setting Wine needs to draw it. Then Reborn Social and Browse poses open inside the game, and the poses you pick play. |
 | **Wine uses more memory than it needs.** | Wine loads the game's biggest files completely into memory, about 1 GB. The patch's Wine uses copies laid out so that the system can leave the unused parts on disk. |
 | **Mac:** sound stays on the speakers when you plug in headphones. | The patch adds a fixed sound component to the Mac's Wine, which follows the Mac's sound output. |
 | **Mac with 8 GB:** the game needs more memory than there is. | The patch loads the room's textures at half size. |
@@ -136,7 +138,7 @@ the patches"**:
 
 The part **"Last game session"** shows what the patch did the last time you played: TVs, WASD,
 how many TV links played. On Linux, the part **"YouTube lookups"** looks up one YouTube video the
-way a TV does, and says whether YouTube answers. *(Not released yet.)*
+way a TV does, and says whether YouTube answers.
 
 ## If something goes wrong
 
@@ -149,9 +151,10 @@ way a TV does, and says whether YouTube answers. *(Not released yet.)*
    | The game stays on version 303 and never updates | The game still asks the developers' old update server for updates. Paste the install line again and let it fix the problems. After you say yes, it makes the developers' own fix: it changes two lines in the game's `Data/projectchat.client.json` and keeps a copy of the old file. The next start updates the game. |
    | The game freezes before its window appears | Run `./m3dr-patcher update`. Lutris probably isn't using the patch's Wine (`wine-11.23-amd64-m3dr`) for the game any more. |
    | TVs show the link but stay black, or say "video unavailable" | Wait a few seconds: a video starts while it downloads, and live streams (Twitch, YouTube live) play too. A patch older than 1.3.0 starts a video only once it's downloaded, says "video unavailable" when that takes longer than 45 seconds, and plays no live streams: paste the install line again to update it. If no TV ever plays, the patcher's check lists what's missing. |
-   | **YouTube** links on TVs say "video unavailable", but Twitch links play | YouTube is refusing the game's video lookups from your internet connection for now: it asks the game to "confirm you're not a bot". That's YouTube's side, not the patch: the game looks links up with its own tool, and players on Windows on the same connection get the same. Some popular videos still play. It usually goes away by itself, but that can take more than a day; restarting your router can help if your internet provider then gives you a new address. On Linux, the patcher's check tests this: run the patcher again and look at the part **"YouTube lookups"**. *(Not released yet.)* |
+   | **YouTube** links on TVs say "video unavailable", but Twitch links play | YouTube is refusing the game's video lookups from your internet connection for now: it asks the game to "confirm you're not a bot". That's YouTube's side, not the patch: the game looks links up with its own tool, and players on Windows on the same connection get the same. Some popular videos still play. It usually goes away by itself, but that can take more than a day; restarting your router can help if your internet provider then gives you a new address. On Linux, the patcher's check tests this: run the patcher again and look at the part **"YouTube lookups"**. |
    | A Twitch TV freezes in its first half minute, or later at an ad | Twitch shows its ads at a different picture size, and Wine's video player stops where the size changes. Since 1.3.1 the patch handles Twitch's ads: a TV started during an ad shows it and then switches to the stream by itself, and during an ad break later on the TV keeps its picture and goes on afterwards. With an older patch, put the link on the TV again once the ad is over, or paste the install line again to update it. |
    | **Every** TV says "video unavailable", whatever the link | A TV lookup that was cut off (the game closed during it, or it took longer than 45 seconds) left a folder behind, and the game's launcher won't look up any link while it's there. The patch deletes that folder by itself within a few seconds while the game runs; a patch older than 1.3.0 doesn't, so paste the install line again to update it. To delete it by hand, close the game, open the hidden folder `.local/tv-tools-cache/extract-312` in the game folder (Ctrl+H shows hidden folders in most file managers) and delete the folder whose name starts with `_ME` and ends in `.tmp`. |
+   | **Reborn Social** opens in your web browser, or **Browse poses** does nothing | Microsoft Edge WebView2 isn't installed for the game. Close the game, then run `./m3dr-patcher webview2` in the game folder: it downloads WebView2 from Microsoft (295 MB) and installs it (about 1.3 GB). After that both open inside the game. |
    | The launcher's **Play automatically after updating** box never shows a tick | The box works, but Wine couldn't draw its tick, so it looks empty whether it's on or off. Paste the install line again and let it update: the patch adds fonts that have the tick. If it still looks empty, install the DejaVu fonts (`fonts-dejavu-core`, `dejavu-sans-fonts` or `ttf-dejavu`). |
    | The launcher closes with error 0xe0434352 | In Lutris, open the game's Wine options and remove the DLL override for `mscoree`. |
    | The launcher shows a crypto or update error | Run `./m3dr-patcher update`. |
@@ -173,7 +176,7 @@ way a TV does, and says whether YouTube answers. *(Not released yet.)*
 
 It asks about each part separately: the patch, the game's Windows folder, the Lutris entry, the
 patcher's Wine and its downloads. The game folder itself is never deleted; remove it yourself if
-you want.
+you want. WebView2, if you installed it, goes with the game's Windows folder.
 
 ## For advanced users
 
@@ -200,13 +203,16 @@ you want.
    into Lutris's runtime folder if Lutris doesn't have it.
 6. Creates a Wine prefix (default `~/Games/match3d-reborn-prefix`), copies `rebornmf.dll` into it,
    writes the registry settings and maps a drive letter to the game's folder.
-7. Adds a **Match3D Reborn** entry to Lutris: `wine-11.23-amd64-m3dr`, DXVK on,
+7. If you say yes (the default is no), installs Microsoft Edge WebView2 159 into the prefix with
+   Microsoft's standalone installer (checksum-pinned), and keeps Microsoft Edge Update from
+   running there. See
+   [docs/how-it-works.md](docs/how-it-works.md#10-the-reborn-social-button-does-nothing).
+8. Adds a **Match3D Reborn** entry to Lutris: `wine-11.23-amd64-m3dr`, DXVK on,
    `WINE_SKIP_TLS_CALLBACKS=GameAssembly.dll`, `WINE_ALIGNED_DLL_CACHE` (the folder for those
    copies) and two .NET environment variables. Lutris's game list is backed up first.
-8. Switches a game on version 303 to the developers' current update server after asking
-   (see [docs/how-it-works.md](docs/how-it-works.md#9-games-stuck-on-version-303)) *(not
-   released yet)*.
-9. Checks the game files against the patch and prints a summary.
+9. Switches a game on version 303 to the developers' current update server after asking
+   (see [docs/how-it-works.md](docs/how-it-works.md#9-games-stuck-on-version-303)).
+10. Checks the game files against the patch and prints a summary.
 
 </details>
 
@@ -251,6 +257,7 @@ m3dr-patcher [command] [options]
 | `install` | sets everything up; downloads the game when it isn't on your PC yet |
 | `check` | checks the setup and whether the current game build still matches the patch. Changes nothing |
 | `update` | downloads the newest patch and applies it to every Match3D Reborn entry in Lutris, then checks. Asks before it moves an entry to another Wine version. Puts the game into a game folder that has only its launcher, and moves a game stuck on version 303 to the current update server, after asking |
+| `webview2` | installs Microsoft Edge WebView2 into each Match3D Reborn entry's Wine prefix (295 MB download, about 1.3 GB), so Reborn Social and Browse poses open inside the game. Asks first |
 | `uninstall` | removes what the patcher added, asking about each part. Never touches the game files |
 | `report` | collects the check output and logs into `~/m3dr-report-<time>.tar.gz` for a bug report |
 | `help` | shows the help |
@@ -307,7 +314,7 @@ this as a ✗. Any of the three choices fixes it.
 
 `check` changes nothing. It reads files, and for the part "YouTube lookups" it runs the game's
 own yt-dlp once under the game's Wine, as a TV does, which contacts YouTube; `--offline` leaves
-that out *(not released yet)*. Run it while the game is closed if you want the "last game
+that out. Run it while the game is closed if you want the "last game
 session" part to include your latest session.
 
 | Log | Where |
@@ -347,7 +354,7 @@ session" part to include your latest session.
   (yt-dlp issue [#15865](https://github.com/yt-dlp/yt-dlp/issues/15865)), while a browser on the
   same connection still plays the video. The TV gives up before the patch ever sees the link.
   `check` looks up YouTube's first video, "Me at the zoo", that way and shows YouTube's answer,
-  and `report` saves it as `tv-lookup.txt` *(not released yet)*.
+  and `report` saves it as `tv-lookup.txt`.
 - **"Match3D Reborn is running"** during `update` or `uninstall`: replacing the DLLs while the
   game runs could crash it, so the patcher waits.
 
