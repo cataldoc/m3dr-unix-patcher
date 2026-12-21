@@ -74,7 +74,7 @@ of itself, then offers:
 - **Start Match3D Reborn**.
 - **Reborn Social inside the game (WebView2)**: installs Microsoft Edge WebView2 into the game's
   Windows folder, so Reborn Social and Browse poses open in the game. A 295 MB download from
-  Microsoft. New on the Mac (see Known problems). Not released yet.
+  Microsoft. New on the Mac in 1.4.1 (see Known problems).
 - **Make a bug report**: saves the logs in one file in your home folder.
 - **Remove Match3D Reborn**: asks about each part. Your game folder is never touched.
 
@@ -97,7 +97,7 @@ What the setup adds:
 | The Match3D Reborn patch | the fixes that make the game work under Wine | 1 MB |
 | A Windows folder for the game, `~/Games/match3d-reborn-prefix` | your login and settings, and disk copies of the game's biggest files that save memory | about 1.4 GB |
 | The apps **Match3D Reborn** and **Match3D Reborn Setup** | start the game; check, update or remove the setup | |
-| Microsoft Edge WebView2, only if you say yes (a test on the Mac; not released yet) | opens Reborn Social and Browse poses inside the game | 295 MB download, about 1.3 GB |
+| Microsoft Edge WebView2, only if you say yes | opens Reborn Social and Browse poses inside the game | 295 MB download, about 1.3 GB |
 | Match3D Reborn itself | the setup downloads it from the developers' server (9 GB) and unpacks it to `~/Games/Match3D-Reborn` | about 11 GB |
 
 Everything except Rosetta stays in your home folder, and Python, ffmpeg, Wine and DXVK stay in
@@ -140,7 +140,7 @@ Mac, such as Boot Camp or Parallels Desktop.
   Setup** and choose **Reborn Social inside the game (WebView2)**. Wine for macOS can't show their
   pages by itself, so on a Mac the patch draws them in the game. A page takes a few seconds to show
   the first time. This is new on the Mac: if a page stays empty, sits in the wrong place, doesn't
-  take clicks or typing, or the game has trouble, please make a bug report. Not released yet.
+  take clicks or typing, or the game has trouble, please make a bug report.
 
 ## If something goes wrong
 

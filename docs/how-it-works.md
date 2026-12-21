@@ -482,7 +482,7 @@ whether WebView2 is installed and set up, and `update` puts these settings back 
 Since patch 1.4.0. The Mac patcher offers WebView2 the same way (`bash m3dr-patcher-macos webview2`,
 the Setup app's menu, and a new install asks), with the installer in `~/Library/Application
 Support/m3dr-unix-patcher/downloads/`, and only with patch 1.4.1 or newer, whose DLL draws
-WebView2's page in the game on a Mac (below). Not released yet.
+WebView2's page in the game on a Mac (below), since Mac setup 1.4.2.
 
 The site itself has its own login, so it works in an ordinary browser.
 
@@ -507,7 +507,7 @@ clicks within two seconds open one browser tab.
   and is gone. The hook adds `WS_CLIPCHILDREN` to the game window just before the view is
   created. `check` reports "Reborn Social opened inside the game (WebView2)".
 - **On a Mac, the game draws Edge's page itself**
-  ([src/rebornmf/wv2mirror.c](../src/rebornmf/wv2mirror.c), patch 1.4.1, not released yet).
+  ([src/rebornmf/wv2mirror.c](../src/rebornmf/wv2mirror.c), since patch 1.4.1).
   WebView2 shows its page in a window of `msedgewebview2.exe` (class `Chrome_WidgetWin_1`), a child
   of `Chrome_WidgetWin_0`, which `EmbeddedBrowserWebView.dll` creates inside the game's view. Wine
   for macOS can't show a child window of another program: `winemac.drv` draws child windows only
@@ -593,7 +593,7 @@ download the poses you pick". `src/rebornmf/tests/winhttptest.c` puts a stand-in
 | Lutris entry | a row in `<Lutris data>/pga.db` (backed up first as `pga.db.m3dr-backup-<time>`) and `<Lutris config>/games/match3d-reborn-<time>.yml`. `update` rewrites the `.yml` only where it has to, after a backup (`.yml.m3dr-backup-<time>`) and only while Lutris is closed |
 | Wine prefix | `~/Games/match3d-reborn-prefix/` by default; `rebornmf.dll` in its `system32` (and `ncrypt.dll` on Wine 8.3), registry keys, a drive letter, and `m3dr-patch.json` (patch and Wine version) |
 | Microsoft Edge WebView2, only with `m3dr-patcher webview2` | `<prefix>/drive_c/Program Files (x86)/Microsoft/` (`EdgeWebView`, `EdgeUpdate`, `EdgeCore`); its installer goes to `~/.local/share/m3dr-linux-patcher/downloads/` (Mac: `~/Library/Application Support/m3dr-unix-patcher/downloads/`) and is deleted after the install (section 10) |
-| On a Mac with WebView2 (patch 1.4.1, not released yet) | the value `3DXChat.exe` = `--in-process-gpu --disable-gpu --disable-backgrounding-occluded-windows` in `HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, set by `rebornmf.dll` (section 10) |
+| On a Mac with WebView2 (patch 1.4.1 or newer) | the value `3DXChat.exe` = `--in-process-gpu --disable-gpu --disable-backgrounding-occluded-windows` in `HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, set by `rebornmf.dll` (section 10) |
 | Page-aligned copies of the game's big DLLs | `<prefix>/drive_c/ProgramData/m3dr-dll-cache/`, made when the game first loads them (section 6) |
 | Patch files and TV helper | `~/.local/share/m3dr-linux-patcher/` |
 | The game, when the patcher downloads it | the ZIP in `~/Downloads` (deleted after unpacking if you say yes), the game in `~/Games/Match3D-Reborn` by default |
