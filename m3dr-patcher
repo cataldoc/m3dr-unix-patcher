@@ -11,7 +11,7 @@
 
 set -uo pipefail
 
-PATCHER_VERSION="1.4.0"
+PATCHER_VERSION="1.4.1"
 REPO="kinragiez/m3dr-unix-patcher"
 SITE="https://match3d.top/download"
 ISSUES="https://github.com/$REPO/issues"

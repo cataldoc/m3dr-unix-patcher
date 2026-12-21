@@ -1,7 +1,8 @@
 /*
  * Tests winhttp.c: WinHTTP downloads past a socket filter like the runtime's.
  *
- *   x86_64-w64-mingw32-gcc -O2 -I.. -o winhttptest.exe winhttptest.c ../winhttp.c ../social.c -lwinhttp -lws2_32
+ *   x86_64-w64-mingw32-gcc -O2 -I.. -o winhttptest.exe winhttptest.c ../winhttp.c ../social.c \
+ *       ../wv2mirror.c -lwinhttp -lws2_32 -lole32 -lgdi32 -luuid
  *   python3 -m http.server 8765 --bind 127.0.0.1 &
  *   WINHTTP_TEST_PORT=8765 wine winhttptest.exe
  *

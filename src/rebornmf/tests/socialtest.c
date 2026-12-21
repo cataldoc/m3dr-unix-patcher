@@ -1,6 +1,7 @@
 /* Tests social.c against fakesocial.c (built next to this program).
  *   x86_64-w64-mingw32-gcc -O2 -shared -o fakesocial.dll fakesocial.c
- *   x86_64-w64-mingw32-gcc -O2 -I.. -o socialtest.exe socialtest.c ../social.c
+ *   x86_64-w64-mingw32-gcc -O2 -I.. -o socialtest.exe socialtest.c ../social.c ../wv2mirror.c \
+ *       -lole32 -lgdi32 -luuid
  *   wine socialtest.exe          (REBORN_SOCIAL_BROWSER=0 in the environment: nothing is hooked)
  * Use a scratch prefix whose browser only records the link, so no real browser opens:
  *   wine reg add 'HKCU\Software\Wine\WineBrowser' /v Browsers /d /path/to/record-link.sh /f

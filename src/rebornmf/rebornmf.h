@@ -7,6 +7,8 @@ void log_msg(const char *fmt, ...);
 BOOL WINAPI RebornBridgeInstall(void);
 void RebornWasdInstall(HMODULE native);
 void RebornSocialInstall(HMODULE native);
+void RebornWebView2Install(HMODULE native, BOOL webview2);
+void RebornWebView2Track(HWND view);
 void RebornWinHttpInstall(void);
 /* social.c: mod's import table slot for dll!func, or NULL */
 void **import_slot(HMODULE mod, const char *dll, const char *func);

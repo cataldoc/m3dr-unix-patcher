@@ -358,7 +358,7 @@ Parallels 27 have dropped Intel *(verified)*.
 | MediaFoundation playback through GStreamer | GStreamer comes with Gcenx's Wine | not needed |
 | ffmpeg/python TV download helper | the same script, with the patcher's private ffmpeg and Python (or the Mac's own) | not needed |
 | `rebornmf.dll` Reborn Social in the browser, Browse poses downloads | the same DLL; Reborn Social opens in the Mac's browser | not needed |
-| Microsoft Edge WebView2 (`m3dr-patcher webview2`: Reborn Social and Browse poses inside the game) | offered as a test (`bash m3dr-patcher-macos webview2`, the Setup app's menu; a new install asks, default no), with the same pinned installer and settings; not tried on a Mac yet. Not released yet | WebView2 comes with Windows |
+| Microsoft Edge WebView2 (`m3dr-patcher webview2`: Reborn Social and Browse poses inside the game) | offered (`bash m3dr-patcher-macos webview2`, the Setup app's menu; a new install asks, default no), with the same pinned installer and settings. Wine for macOS can't show WebView2 inside or over the game window, so `rebornmf.dll` (patch 1.4.1) draws Edge's page in the game from pictures Edge sends through WebView2's DevTools channel ([how-it-works.md](how-it-works.md#10-the-reborn-social-button-does-nothing)); without that, a Mac showed invisible views that took every click, and Edge's window floated over the game stayed behind a full-screen game. Works on the test Mac (build 367). Not released yet | WebView2 comes with Windows |
 
 ## Doing it by hand
 

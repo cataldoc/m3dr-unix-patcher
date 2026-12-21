@@ -14,7 +14,7 @@
 
 set -uo pipefail
 
-PATCHER_VERSION="1.4.1"
+PATCHER_VERSION="1.4.2"
 REPO="kinragiez/m3dr-unix-patcher"
 SITE="https://match3d.top/download"
 ISSUES="https://github.com/$REPO/issues"
@@ -287,8 +287,8 @@ Commands:
               before moving a game stuck on version 303 to the current update
               server)
   webview2    install Microsoft Edge WebView2 into the game's Wine prefix, so
-              Reborn Social and Browse poses open inside the game (a test on
-              the Mac: it works on Linux, not tried on a Mac yet)
+              Reborn Social and Browse poses open in the game (new on the
+              Mac)
   renderer [NAME]
               show or change how the game draws: dxvk (default; Direct3D 11
               through Vulkan/MoltenVK), wined3d (Wine's own, OpenGL) or
@@ -1397,9 +1397,16 @@ apply_patches() {
 # version and checksum. Wine draws WebView2 only when it sees Windows 8
 # (apply_patches sets that). Microsoft Edge Update, which the installer adds,
 # is kept from running in the prefix: it would start with every game start and
-# update WebView2 past the tested version. Tested on Linux; on a Mac, a test.
+# update WebView2 past the tested version. Wine for macOS can't show WebView2's
+# window inside or over the game window (msedgewebview2.exe, another program,
+# draws it), so on a Mac rebornmf.dll draws Edge's page in the game itself
+# (src/rebornmf/wv2mirror.c, patch 1.4.1 or newer). Tested on Linux with
+# REBORN_WEBVIEW2_MIRROR=1.
 
 webview2_state() { tool webview2 --prefix "$PREFIX" 2>/dev/null; }  # missing, or STATE VERSION (m3dr_tool.py)
+patch_version() { cat "${PATCH:-$M3DR_HOME/patch}/VERSION" 2>/dev/null || echo unknown; }
+# Patch 1.4.1 and newer show WebView2's page in the game on a Mac.
+patch_shows_webview2() { [ "$(version_num "$(patch_version)")" -ge "$(version_num 1.4.1)" ]; }
 
 # Sets WV2_VERSION, WV2_URL, WV2_SHA and WV2_SIZE from the patch's manifest.
 webview2_pin() {
@@ -1411,13 +1418,14 @@ webview2_pin() {
 
 ask_webview2() {  # ask_webview2 DEFAULT(y|n)
     local NL=$'\n' mb=$((WV2_SIZE / 1000000)) ans def="Not now"
-    say "  Microsoft Edge WebView2 lets Reborn Social and Browse poses open inside the game."
-    say "  Without it, Reborn Social opens in your web browser and Browse poses does nothing."
+    say "  Microsoft Edge WebView2 lets Reborn Social and Browse poses open in the game."
+    say "  Without it, Reborn Social opens in your web browser and Browse poses does"
+    say "  nothing."
     say "  It's a $mb MB download from Microsoft and takes about 1.3 GB in the Wine prefix."
-    say "  On a Mac this is a test: it works on Linux, but hasn't been tried on a Mac yet."
+    say "  This is new on the Mac: please make a bug report if the pages stay empty."
     if [ "$GUI" = 1 ] && interactive; then
         [ "$1" = y ] && def=Install
-        if ans="$(gui_dialog note "$def" "Install Microsoft Edge WebView2? It's optional.${NL}${NL}With it, the Reborn Social and Browse poses buttons open their windows inside the game. Without it, Reborn Social opens in your web browser and Browse poses does nothing.${NL}${NL}It's a $mb MB download from Microsoft and takes about 1.3 GB of disk space.${NL}${NL}On a Mac this is still a test: it works on Linux, but hasn't been tried on a Mac yet. If the windows stay empty, please tell us on GitHub." "Not now" Install)"; then
+        if ans="$(gui_dialog note "$def" "Install Microsoft Edge WebView2? It's optional.${NL}${NL}With it, the Reborn Social and Browse poses buttons open their pages in the game. Without it, Reborn Social opens in your web browser and Browse poses does nothing.${NL}${NL}It's a $mb MB download from Microsoft and takes about 1.3 GB of disk space.${NL}${NL}This is new on the Mac. If the pages stay empty or the game has trouble, open “${SETUP_APP_NAME}”, choose “Make a bug report” and send the file it makes with an issue on GitHub." "Not now" Install)"; then
             printf '  Install WebView2? %s\n' "${ans:-Not now}"
             [ "$ans" = Install ]
             return
@@ -1499,6 +1507,7 @@ webview2_download() {
 
 install_webview2() {
     local st
+    patch_shows_webview2 || { bad "patch $(patch_version) can't show WebView2 on a Mac yet. Run: bash m3dr-patcher-macos update"; return 1; }
     st="$(webview2_state)"
     case "${st%% *}" in
         ok) ok "WebView2 ${st#* } is installed and set up"; return 0 ;;
@@ -1767,7 +1776,11 @@ check_prefix() {
     local wv2
     wv2="$(webview2_state)"
     case "${wv2%% *}" in
-        ok) ok "WebView2 ${wv2#* }: Reborn Social and Browse poses open inside the game (a test on the Mac)" ;;
+        missing | "") ;;
+        *) patch_shows_webview2 || bad "WebView2 is installed, but patch $(patch_version) can't show it on a Mac: Reborn Social and Browse poses stay invisible and catch the mouse. Run: bash m3dr-patcher-macos update" ;;
+    esac
+    case "${wv2%% *}" in
+        ok) patch_shows_webview2 && ok "WebView2 ${wv2#* }: Reborn Social and Browse poses open in the game (new on the Mac)" ;;
         blank) warn "WebView2 is installed, but Wine shows it blank (it has to see Windows 8). Run: bash m3dr-patcher-macos update" ;;
         updater) warn "Microsoft Edge Update runs in the prefix with every game start and can update WebView2 past the tested version. Run: bash m3dr-patcher-macos update" ;;
         broken) warn "WebView2 is registered in the prefix, but its files are missing. Run: bash m3dr-patcher-macos webview2" ;;
@@ -2000,7 +2013,7 @@ gui_result() {
     case "$1" in
         installed) msg="Match3D Reborn is set up.${NL}${NL}Start it any time with the app “${APP_NAME}” (in Launchpad, or search for it with Spotlight). Log in as usual; the first start takes a little longer.${NL}${NL}To check or update the setup later, open “${SETUP_APP_NAME}”." ;;
         updated) msg="Match3D Reborn's setup is updated." ;;
-        webview2) msg="Microsoft Edge WebView2 is set up. In the game, click Reborn Social or Browse poses: their windows should open inside the game.${NL}${NL}On a Mac this is still a test. If the windows stay empty or the game has trouble, open “${SETUP_APP_NAME}”, choose “Make a bug report” and send the file it makes with an issue on GitHub." ;;
+        webview2) msg="Microsoft Edge WebView2 is set up. In the game, click Reborn Social or Browse poses: their pages open in the game.${NL}${NL}This is new on the Mac. If a page stays empty or the game has trouble, open “${SETUP_APP_NAME}”, choose “Make a bug report” and send the file it makes with an issue on GitHub." ;;
         *) msg="Match3D Reborn's setup looks right." ;;
     esac
     if [ "$PROBLEMS" -gt 0 ]; then
@@ -2056,7 +2069,7 @@ cmd_install() {
     find_game_dir || get_game
     prepare_prefix
     setup install
-    if webview2_pin; then
+    if webview2_pin && patch_shows_webview2; then
         step "Microsoft Edge WebView2 (optional)"
         case "$(webview2_state)" in
             missing* | broken*)
@@ -2100,6 +2113,7 @@ cmd_webview2() {
     check_mac
     [ -f "$M3DR_HOME/patch/VERSION" ] && PATCH="$M3DR_HOME/patch"
     webview2_pin || die "the patch on this Mac has no WebView2 download yet. Run: bash m3dr-patcher-macos update"
+    patch_shows_webview2 || die "patch $(patch_version) can't show WebView2 on a Mac yet. Run: bash m3dr-patcher-macos update"
     [ -f "$WINE_DIR/bin/wine" ] || die "Wine isn't installed in $WINE_DIR. Run: bash m3dr-patcher-macos update"
     step "Microsoft Edge WebView2 (optional)"
     case "$(webview2_state)" in

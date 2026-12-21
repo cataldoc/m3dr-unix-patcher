@@ -107,13 +107,15 @@ build_wine_dlls
 
 # rebornmf.dll: TV video (backend switch, http/HLS, picture bridge, seeking,
 # clearing what cut-off TV lookups leave), the WASD fixes, the texture limit,
-# Reborn Social (the browser without WebView2, room for its window with it) and
-# Browse poses downloads (WinHTTP past the runtime's socket filter).
+# Reborn Social (the browser without WebView2, room for its window with it, the
+# page drawn by the game on a Mac) and Browse poses downloads (WinHTTP past the
+# runtime's socket filter).
 "$CC" -O2 -Wall -shared -s $REPRO -o "$OUT/dlls/rebornmf.dll" \
     src/rebornmf/rebornmf.c src/rebornmf/livestream.c src/rebornmf/d3dbridge.c src/rebornmf/wasd.c \
-    src/rebornmf/texlimit.c src/rebornmf/tvscratch.c src/rebornmf/social.c src/rebornmf/winhttp.c \
+    src/rebornmf/texlimit.c src/rebornmf/tvscratch.c src/rebornmf/social.c src/rebornmf/wv2mirror.c \
+    src/rebornmf/winhttp.c \
     src/rebornmf/rebornmf.def \
-    -lmfplat -lmfuuid -lole32 -loleaut32 -lwinhttp -lws2_32 -luuid -ldxguid
+    -lmfplat -lmfuuid -lole32 -loleaut32 -lwinhttp -lws2_32 -luuid -ldxguid -lgdi32
 
 cp tv/reborn_tv_helper.py "$OUT/tv/"
 cp tools/m3dr_tool.py "$OUT/tools/"

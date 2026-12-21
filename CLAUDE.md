@@ -43,8 +43,9 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   `m3dr-patcher` too: patchers before 1.2.0 update themselves only from there.
 - `.github/release-notes.md`: the text of a release that CI creates (the one-line installs).
 - `manifest.json`: the Wine runner, the Wine source for `ntdll.dll` and `mmdevapi.dll`, DXVK,
-  Microsoft's WebView2 installer (`webview2` in both patchers, optional; not tried on a Mac yet),
-  with SHA-256, and `tested_runtime`, the game builds the patch was tested with.
+  Microsoft's WebView2 installer (`webview2` in both patchers, optional; on a Mac `wv2mirror.c`
+  draws its page in the game, works on the test Mac), with SHA-256, and `tested_runtime`,
+  the game builds the patch was tested with.
 - `src/rebornmf/`: `rebornmf.c` (scheme handlers, TV backend switch, http via the helper),
   `d3dbridge.c` (shared-texture bridge, with its own keyed mutex where DXVK-macOS has none; media
   engine hooks: seeking, and restarting a live stream when AVPro asks or after a Twitch ad,
@@ -55,7 +56,10 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   download), `tvscratch.c` (deletes the `_ME*.tmp` folders a cut-off TV lookup leaves in the
   launcher's yt-dlp folder, which stop every later lookup), `social.c` (without WebView2 the
   Reborn Social button opens the site in the browser; with it, the game window leaves room for
-  the Social and Browse poses views), `winhttp.c` (WinHTTP connects with `ConnectEx`, past the
+  the Social and Browse poses views), `wv2mirror.c` (on a Mac, Wine can't show WebView2 inside or
+  over the game window: the game draws the page from Edge's DevTools screencast, sends the mouse
+  back, and sets the WebView2 policy `--in-process-gpu --disable-gpu ...` for the game),
+  `winhttp.c` (WinHTTP connects with `ConnectEx`, past the
   runtime's socket filter, so Browse poses can download a picked pose). `tests/` holds small
   Windows programs that exercise the DLL under Wine:
   `bridgetest.c` shares video frames the way AVPro does (run it with DXVK-macOS's `d3d11.dll` in
@@ -63,6 +67,9 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   `texlimittest.c` runs `texlimit.c` against `fakeunity.c`, a stand-in `UnityPlayer.dll`,
   `socialtest.c` runs `social.c` against `fakesocial.c`, a stand-in `Match3D.Native.dll` (use a
   scratch prefix whose `WineBrowser` `Browsers` setting only records the link),
+  `wv2mirrortest.c` runs `wv2mirror.c` with the real WebView2 runtime in a stand-in game window,
+  its views on a second thread as in the game (needs a prefix with WebView2 and a display nobody
+  looks at, e.g. a headless gnome-shell's Xwayland: its windows take clicks and keys),
   `winhttptest.c` runs `winhttp.c` behind a stand-in socket filter (it needs a local web server:
   `python3 -m http.server` and `WINHTTP_TEST_PORT`),
   `fakewv2.c` stands in for Microsoft's WebView2 installer, to test the patchers' `webview2`

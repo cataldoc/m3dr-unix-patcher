@@ -479,10 +479,10 @@ that Wine's task scheduler runs every session. They would keep the prefix busy a
 closes and update WebView2 past the tested version, so the patcher deletes the two tasks and sets
 the `edgeupdate` and `edgeupdatem` services to start only on demand (`Start` = 3). `check` reports
 whether WebView2 is installed and set up, and `update` puts these settings back when they're gone.
-Since patch 1.4.0. The Mac patcher offers WebView2 the same way (`bash m3dr-patcher-macos
-webview2`, the Setup app's menu, and a new install asks), with the installer in
-`~/Library/Application Support/m3dr-unix-patcher/downloads/`. On a Mac that's a test: it hasn't
-been tried on one yet. Not released yet.
+Since patch 1.4.0. The Mac patcher offers WebView2 the same way (`bash m3dr-patcher-macos webview2`,
+the Setup app's menu, and a new install asks), with the installer in `~/Library/Application
+Support/m3dr-unix-patcher/downloads/`, and only with patch 1.4.1 or newer, whose DLL draws
+WebView2's page in the game on a Mac (below). Not released yet.
 
 The site itself has its own login, so it works in an ordinary browser.
 
@@ -506,6 +506,57 @@ clicks within two seconds open one browser tab.
   picture (DXVK presenting to that window) then covers its child windows, so the view flashes up
   and is gone. The hook adds `WS_CLIPCHILDREN` to the game window just before the view is
   created. `check` reports "Reborn Social opened inside the game (WebView2)".
+- **On a Mac, the game draws Edge's page itself**
+  ([src/rebornmf/wv2mirror.c](../src/rebornmf/wv2mirror.c), patch 1.4.1, not released yet).
+  WebView2 shows its page in a window of `msedgewebview2.exe` (class `Chrome_WidgetWin_1`), a child
+  of `Chrome_WidgetWin_0`, which `EmbeddedBrowserWebView.dll` creates inside the game's view. Wine
+  for macOS can't show a child window of another program: `winemac.drv` draws child windows only
+  into their own program's Mac window. Linux's `winex11.drv` draws such a window into the game's X
+  window. Tried on a Mac without the fix, both views were invisible windows that took every click.
+  Taking Edge's window out of the view as an "always on top" window of its own doesn't help either
+  (tried on a Mac with a first test build): each Wine program is a separate Mac app, and while the
+  game is the active app, Wine lifts a game window that covers the screen above every other app's
+  windows (`NSStatusWindowLevel` + 1), so the page stayed behind the game. Only windows of the
+  game's own program can be above it: Wine makes a window that the game window owns a Mac child
+  window of it.
+  So when Wine runs on macOS (ntdll's `wine_get_host_version` says `Darwin`), the game draws the
+  page:
+  - `Match3D.Native.dll` links WebView2's loader in and gets the runtime's
+    `CreateWebViewEnvironmentWithOptionsInternal` with `GetProcAddress`. The DLL wraps that import,
+    then the environment's `CreateCoreWebView2Controller` and
+    `CreateCoreWebView2ControllerWithOptions` (vtable slots 3 and 21), and so gets the
+    `ICoreWebView2` of each view (`RebornSocialView...`, `RebornLibraryView...`). The game's own
+    handlers run first and set the view up as usual.
+  - Through WebView2's DevTools channel (`CallDevToolsProtocolMethod`), Edge sends the page as JPEG
+    pictures whenever it changes (`Page.startScreencast`). A window of the DLL
+    (`M3DRWebView2Mirror`, owned by the game window, `WS_EX_NOACTIVATE`) sits over the view's
+    WebView2 window and shows them. A timer on the view's thread keeps it there every 30 ms, hidden
+    while the view is hidden or the game window is minimized. As a Mac child window of the game
+    window it goes behind other apps with the game.
+  - Its mouse input goes back to the page (`Input.dispatchMouseEvent`: moves, clicks, double
+    clicks, the wheel). A click also moves the keyboard focus into Edge's window (the controller's
+    `MoveFocus`), which takes the keys itself as on Windows; a mouse hook on the game window's
+    thread gives the game the keys back when the player clicks it.
+  - What Edge would show in windows of its own gets stand-ins: JavaScript dialogs
+    (`Page.javascriptDialogOpening`) become message boxes of the game, file fields
+    (`Page.setInterceptFileChooserDialog`) the game's open dialog (`DOM.setFileInputFiles`), and a
+    small script in the page draws `<select>` lists in the page, reports Edge's mouse pointer
+    through a DevTools binding, and turns off Edge's context menu.
+  - Edge's own drawing goes nowhere on a Mac, so the DLL sets the WebView2 policy
+    `AdditionalBrowserArguments` for the game: the value `3DXChat.exe` = `--in-process-gpu
+    --disable-gpu --disable-backgrounding-occluded-windows` under
+    `HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, which the WebView2
+    runtime reads when it starts Edge (the environment variable
+    `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` has no effect here): no GPU process, and Edge keeps
+    drawing while the DLL's window covers its own.
+
+  `REBORN_WEBVIEW2_MIRROR=1` turns this on elsewhere (to test it on Linux), `=0` off. `check`
+  reports "Reborn Social opened in the game (the patch draws the page on a Mac)" once a page has
+  shown. `src/rebornmf/tests/wv2mirrortest.c` runs it with the real WebView2 runtime, laid out as in
+  the game (build lines at the top). On a Mac with build 367 (Wine 11.23, Apple Silicon), both
+  pages showed in the game after 4 to 5 seconds: clicks, scrolling, typing, lists, a dialog and a
+  picture upload worked, clicking the game gave it the keys back, a picked pose played, and the
+  page came back after switching apps and after minimizing.
 - Without WebView2, **Browse poses** is left as it is: its page hands the chosen pose to the game
   through WebView2's message channel, which a browser doesn't have.
 - `REBORN_SOCIAL_BROWSER=0` in the environment turns this off. `check` reports it ("the Reborn
@@ -542,6 +593,7 @@ download the poses you pick". `src/rebornmf/tests/winhttptest.c` puts a stand-in
 | Lutris entry | a row in `<Lutris data>/pga.db` (backed up first as `pga.db.m3dr-backup-<time>`) and `<Lutris config>/games/match3d-reborn-<time>.yml`. `update` rewrites the `.yml` only where it has to, after a backup (`.yml.m3dr-backup-<time>`) and only while Lutris is closed |
 | Wine prefix | `~/Games/match3d-reborn-prefix/` by default; `rebornmf.dll` in its `system32` (and `ncrypt.dll` on Wine 8.3), registry keys, a drive letter, and `m3dr-patch.json` (patch and Wine version) |
 | Microsoft Edge WebView2, only with `m3dr-patcher webview2` | `<prefix>/drive_c/Program Files (x86)/Microsoft/` (`EdgeWebView`, `EdgeUpdate`, `EdgeCore`); its installer goes to `~/.local/share/m3dr-linux-patcher/downloads/` (Mac: `~/Library/Application Support/m3dr-unix-patcher/downloads/`) and is deleted after the install (section 10) |
+| On a Mac with WebView2 (patch 1.4.1, not released yet) | the value `3DXChat.exe` = `--in-process-gpu --disable-gpu --disable-backgrounding-occluded-windows` in `HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, set by `rebornmf.dll` (section 10) |
 | Page-aligned copies of the game's big DLLs | `<prefix>/drive_c/ProgramData/m3dr-dll-cache/`, made when the game first loads them (section 6) |
 | Patch files and TV helper | `~/.local/share/m3dr-linux-patcher/` |
 | The game, when the patcher downloads it | the ZIP in `~/Downloads` (deleted after unpacking if you say yes), the game in `~/Games/Match3D-Reborn` by default |

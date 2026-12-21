@@ -32,7 +32,8 @@
  * When WebView2 is installed, both views are left to WebView2, with one change: the game window
  * has no WS_CLIPCHILDREN, and under Wine the game's picture (DXVK presenting to that window) then
  * covers its child windows, so the view flashes up and is gone. The hook adds WS_CLIPCHILDREN to
- * the game window before the view is created.
+ * the game window before the view is created. Wine for macOS can't show WebView2 inside the game
+ * window at all; there wv2mirror.c has the game draw Edge's page over the view.
  *
  * REBORN_SOCIAL_BROWSER=0 turns this off.
  */
@@ -242,8 +243,12 @@ static HWND WINAPI hook_create(DWORD ex, LPCWSTR cls, LPCWSTR name, DWORD style,
         return orig_create(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
     if (webview2_installed())
     {
+        HWND view;
+
         make_room_for_view(cls, parent);
-        return orig_create(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
+        view = orig_create(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
+        RebornWebView2Track(view);   /* wv2mirror.c: on a Mac, the game draws the page */
+        return view;
     }
     if (!starts_with(cls, SOCIAL_CLASS))
         return orig_create(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
@@ -326,4 +331,5 @@ void RebornSocialInstall(HMODULE native)
     VirtualProtect(slot, sizeof(*slot), old, &old);
     log_msg("social: the Reborn Social button opens %ls in the browser while there's no WebView2 (%s now)",
             SOCIAL_URL, webview2_installed() ? "WebView2 installed" : "none installed");
+    RebornWebView2Install(native, webview2_installed());
 }

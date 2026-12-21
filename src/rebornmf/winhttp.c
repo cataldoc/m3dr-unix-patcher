@@ -31,6 +31,15 @@ typedef int (WINAPI *connect_fn)(SOCKET, const struct sockaddr *, int);
 static connect_fn orig_connect;
 static LONG logged_ok, logged_fail;
 
+/* 127.x.x.x or ::1: the TV's player also uses WinHTTP for the helper on this computer, and its
+ * first try is refused while the helper starts. Those aren't Browse poses downloads: not logged. */
+static BOOL loopback(const struct sockaddr *addr)
+{
+    if (addr->sa_family == AF_INET)
+        return (ntohl(((const struct sockaddr_in *)addr)->sin_addr.s_addr) >> 24) == 127;
+    return IN6_IS_ADDR_LOOPBACK(&((const struct sockaddr_in6 *)addr)->sin6_addr);
+}
+
 static int WINAPI connect_ex(SOCKET s, const struct sockaddr *addr, int len)
 {
     GUID guid = WSAID_CONNECTEX;
@@ -72,13 +81,13 @@ static int WINAPI connect_ex(SOCKET s, const struct sockaddr *addr, int len)
     WSACloseEvent(ov.hEvent);
     if (err)
     {
-        if (InterlockedIncrement(&logged_fail) <= 3)
+        if (!loopback(addr) && InterlockedIncrement(&logged_fail) <= 3)
             log_msg("winhttp: a download couldn't connect (error %lu)", err);
         WSASetLastError(err);
         return SOCKET_ERROR;
     }
     setsockopt(s, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0);
-    if (!InterlockedExchange(&logged_ok, 1))
+    if (!loopback(addr) && !InterlockedExchange(&logged_ok, 1))
         log_msg("winhttp: a download connected past the runtime's socket filter");
     return 0;
 }

@@ -73,8 +73,8 @@ of itself, then offers:
   install a newer patch.
 - **Start Match3D Reborn**.
 - **Reborn Social inside the game (WebView2)**: installs Microsoft Edge WebView2 into the game's
-  Windows folder, so Reborn Social and Browse poses open inside the game. A 295 MB download from
-  Microsoft. On a Mac this is still a test (see Known problems). Not released yet.
+  Windows folder, so Reborn Social and Browse poses open in the game. A 295 MB download from
+  Microsoft. New on the Mac (see Known problems). Not released yet.
 - **Make a bug report**: saves the logs in one file in your home folder.
 - **Remove Match3D Reborn**: asks about each part. Your game folder is never touched.
 
@@ -137,9 +137,10 @@ Mac, such as Boot Camp or Parallels Desktop.
 - **Wine's other graphics mode** (OpenGL) doesn't work: the game stops with a graphics error.
 - **Reborn Social opens in your web browser, and Browse poses does nothing.** Both need Microsoft
   Edge WebView2 in the game's Windows folder. The setup can install it: open **Match3D Reborn
-  Setup** and choose **Reborn Social inside the game (WebView2)**. It works on Linux but hasn't
-  been tried on a Mac yet. If the windows stay empty or the game has trouble after it, please make
-  a bug report. Not released yet.
+  Setup** and choose **Reborn Social inside the game (WebView2)**. Wine for macOS can't show their
+  pages by itself, so on a Mac the patch draws them in the game. A page takes a few seconds to show
+  the first time. This is new on the Mac: if a page stays empty, sits in the wrong place, doesn't
+  take clicks or typing, or the game has trouble, please make a bug report. Not released yet.
 
 ## If something goes wrong
 

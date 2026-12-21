@@ -1329,6 +1329,8 @@ def log_summary(args):
     if has("social: no WebView2 here, and the browser didn't start"):
         print("WARN the Reborn Social button couldn't start your web browser; "
               "open https://social.match3d.top/ yourself")
+    elif wv2_views and has("the game draws WebView2's page itself"):
+        pass   # on a Mac: reported with the pictures below
     elif wv2_views:
         names = " and ".join(n for k, n in (("Social", "Reborn Social"), ("Library", "Browse poses"))
                              if k in wv2_views)
@@ -1342,9 +1344,42 @@ def log_summary(args):
     elif re.search(r"social: .*the Reborn Social button stays as it is", text):
         print("WARN the Reborn Social button fallback didn't install (the game's code changed); "
               "open https://social.match3d.top/ yourself")
+    # wv2mirror.c: Wine for macOS can't show WebView2's window over the game, so there the game
+    # draws the page itself, from pictures Edge sends through WebView2's DevTools channel.
+    def view_names(pattern):
+        found = set(re.findall(pattern, text))
+        return " and ".join(n for k, n in (("Social", "Reborn Social"), ("Library", "Browse poses"))
+                            if k in found)
+    shown = view_names(r"webview2: Reborn(Social|Library)View\d*: Edge's page shows in the game window")
+    empty = view_names(r"webview2: Reborn(Social|Library)View\d*: no picture from Edge")
+    if has("webview2: REBORN_WEBVIEW2_MIRROR=0"):
+        print("INFO drawing WebView2's page in the game (Mac) is turned off with REBORN_WEBVIEW2_MIRROR=0")
+    elif re.search(r"webview2: .*Reborn Social and Browse poses stay invisible", text):
+        print("FAIL Reborn Social and Browse poses can't be shown on this Mac (the game's code changed)")
+    elif has("the game draws WebView2's page itself"):
+        if shown:
+            print(f"OK   {shown} opened in the game (the patch draws the page on a Mac)")
+        if empty:
+            print(f"WARN {empty} stayed empty: Edge sent no picture")
+        if has("can't decode Edge's picture"):
+            print("WARN the patch couldn't read Edge's pictures: Reborn Social and Browse poses may stay empty")
+        if has("can't create the window for Edge's page"):
+            print("WARN the patch couldn't open its window for Reborn Social and Browse poses")
+        if has("Edge may stop drawing"):
+            print("WARN Edge's settings for the game couldn't be set: Reborn Social and Browse poses may "
+                  "stay empty")
+        if has("can't watch the game's clicks"):
+            print("WARN after typing in Reborn Social, clicking the game may not give the keys back to it")
+        if not (shown or empty):
+            if wv2_views:
+                print("WARN Reborn Social or Browse poses opened, but Edge sent no picture yet")
+            else:
+                print("OK   Reborn Social and Browse poses will be drawn by the game (WebView2 on a Mac)")
     # winhttp.c: Browse poses downloads with WinHTTP, which the runtime's socket filter stops
-    # under Wine unless the patch connects it with ConnectEx.
-    if has("winhttp: a download couldn't connect"):
+    # under Wine unless the patch connects it with ConnectEx. Patches before 1.4.1 also logged
+    # the TV player's first, refused try to reach the helper on 127.0.0.1 as a failed download,
+    # so a failure only counts when no download got through.
+    if has("winhttp: a download couldn't connect") and not has("winhttp: a download connected"):
         print("WARN a Browse poses download couldn't reach match3d.top (check your connection)")
     elif has("winhttp: WinHTTP connects with ConnectEx"):
         print("OK   Browse poses can download the poses you pick")
