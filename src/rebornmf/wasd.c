@@ -42,9 +42,13 @@
  * matches is used. .392 has .355's code with a bigger stack frame and longer
  * jumps (the function grew by 0x3f bytes after the login check), which are
  * part of the patterns, so it has a layout too. If the code changes again,
- * nothing matches and this does nothing. tools/m3dr_tool.py (WASD_*) runs
- * the same search for "m3dr-patcher check": keep the patterns the same in
- * both.
+ * nothing matches: the movement hooks (the Ctrl/Alt fix and the diagnostics)
+ * stay off, but a call-based fallback (find_host_checks_calls) still patches
+ * the two login-check calls when they keep their shape — from .343 on both
+ * are "call FLAG_FN; test al,al; je" — so WASD keeps working in rooms you
+ * host until a layout for the new build is added. tools/m3dr_tool.py
+ * (WASD_*) runs the same search for "m3dr-patcher check": keep the patterns
+ * the same in both.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -181,6 +185,9 @@ static const struct
                   "48 89 74 24 50 48 8b 71 20 48 89 7c 24 58 48 8b 79 28 48 8b ce e8 ?? ?? ?? ?? " \
                   "84 c0 0f 84 a9 00 00 00 48 8b cf e8 ?? ?? ?? ?? 84 c0 0f 84 99 00 00 00"
 #define STOP_AFTER "84 c0 0f 84 8c 00 00 00"
+/* Shape of both host-check calls from .343 on ("call FLAG_FN; test al,al; je"),
+   used by the call-based fallback (find_host_checks_calls). */
+#define FLAG_TEST "84 c0 0f 84 ?? ?? 00 00"
 /* The runtime's GameAssembly address helper, which the movement function calls
    right after "mov ecx,<login class>" (ga_call). Its second load
    reads the pointer to the variable holding GameAssembly's base, which only
@@ -655,7 +662,55 @@ static const char *find_host_checks(void)
     return NULL;
 }
 
-static void skip_host_check(void)
+/* Builds 343 and later: the movement function no longer inlines the login check but calls
+ * FLAG_FN like the stop function does ("call FLAG_FN; test al,al; je"). Exactly two such calls
+ * must exist: the stop one (checked as above) and the movement one. Each becomes "mov al,1; nop",
+ * or its "test al,al" becomes "or al,1" when the call crosses an 8-byte block.
+ * Used when find_move() doesn't recognise the movement function, so only the host fix runs.
+ * flag_fn is the one find_move() already found (it runs first). */
+static const char *find_host_checks_calls(void)
+{
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    DWORD stop = 0, head = pat_len(STOP_HEAD), calls[3];
+    int n = 0;
+
+    if (!flag_fn) return host_what[0];
+    if (find_code(STOP_AFTER, flag_fn, &stop) != 1 || stop < head ||
+        !in_section(stop - head, head, IMAGE_SCN_MEM_EXECUTE) || !match(base + stop - head, STOP_HEAD))
+        return host_what[1];
+    for (unsigned int i = 0; i < nt->FileHeader.NumberOfSections && n < 3; i++)
+    {
+        BYTE *start = base + sec[i].VirtualAddress, *p, *end;
+        SIZE_T size = sec[i].Misc.VirtualSize;
+        DWORD len = 5 + pat_len(FLAG_TEST);
+
+        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || size < len || !readable(start, size)) continue;
+        end = start + size - len + 1;
+        for (p = start; p < end && n < 3 && (p = memchr(p, 0xe8, end - p)); p++)
+        {
+            LONG disp;
+            memcpy(&disp, p + 1, 4);
+            if ((DWORD)(p - base) + 5 + disp == flag_fn && match(p + 5, FLAG_TEST)) calls[n++] = (DWORD)(p - base);
+        }
+    }
+    if (n != 2 || (calls[0] != stop && calls[1] != stop)) return host_what[0];
+    /* "call FLAG_FN" -> "mov al,1; nop" or, if the call crosses an 8-byte block, the "test al,al"
+       after it -> "or al,1": either way the je is never taken. */
+    {
+        DWORD move = calls[0] == stop ? calls[1] : calls[0];
+        if (!plan_patch(0, move, "\xb0\x01\x0f\x1f\x00", 5) && !plan_patch(0, move + 5, "\x0c\x01", 2))
+            return host_what[0];
+        if (!plan_patch(1, stop, "\xb0\x01\x0f\x1f\x00", 5) && !plan_patch(1, stop + 5, "\x0c\x01", 2))
+            return host_what[1];
+    }
+    return NULL;
+}
+
+/* Skips the host check with finder(). fallback: find_move() matched no layout, so this is the
+ * call-based safety net (find_host_checks_calls) and the movement hooks stay off for this build.
+ * Returns TRUE when both patches went in. */
+static BOOL skip_host_check(const char *(*finder)(void), BOOL fallback)
 {
     char env[8];
     const char *missing;
@@ -664,13 +719,14 @@ static void skip_host_check(void)
     if (GetEnvironmentVariableA("REBORN_WASD_HOSTFIX", env, sizeof(env)) && env[0] == '0')
     {
         log_msg("wasd: REBORN_WASD_HOSTFIX=0, WASD stays off in rooms you host");
-        return;
+        return FALSE;
     }
     /* Patch all or nothing: moving without stopping is worse than not moving. */
-    if ((missing = find_host_checks()))
+    if ((missing = finder()))
     {
-        log_msg("wasd: runtime build differs (host check, %s), WASD stays off in rooms you host", missing);
-        return;
+        if (!fallback)
+            log_msg("wasd: runtime build differs (host check, %s), WASD stays off in rooms you host", missing);
+        return FALSE;
     }
     for (int i = 0; i < HOST_PATCHES; i++)
     {
@@ -690,11 +746,19 @@ static void skip_host_check(void)
     }
     host_check_skipped = done > 0;
     if (done == HOST_PATCHES)
-        log_msg("wasd: host check skipped (moving at Match3D.Native.dll+%#lx, stopping at +%#lx), "
-                "WASD works in rooms you host",
-                (unsigned long)host_patches[0].site, (unsigned long)host_patches[1].site);
+    {
+        if (fallback)
+            log_msg("wasd: no layout for this build, host-check fallback in use (moving at Match3D.Native.dll+%#lx, "
+                    "stopping at +%#lx): WASD works in rooms you host, the Ctrl/Alt fix stays off for this build",
+                    (unsigned long)host_patches[0].site, (unsigned long)host_patches[1].site);
+        else
+            log_msg("wasd: host check skipped (moving at Match3D.Native.dll+%#lx, stopping at +%#lx), "
+                    "WASD works in rooms you host",
+                    (unsigned long)host_patches[0].site, (unsigned long)host_patches[1].site);
+    }
     else
         log_msg("wasd: host check skipped in %d of %d places", done, (int)HOST_PATCHES);
+    return done == HOST_PATCHES;
 }
 
 /* Wraps any slot that holds a function other than our hook. */
@@ -801,10 +865,14 @@ void RebornWasdInstall(HMODULE native)
     hooks[SLOT_UI_FOCUSED] = hook_ui_focused;
     if ((bad = find_move()))
     {
-        log_msg("wasd: runtime build differs (%s), not watching", bad);
+        /* No layout matches this build: the movement hooks stay off, but the
+           call-based host-check fallback can still keep WASD working in rooms
+           you host until a layout for it is added. */
+        if (!skip_host_check(find_host_checks_calls, TRUE))
+            log_msg("wasd: runtime build differs (%s), not watching", bad);
         return;
     }
     find_ga_base();
-    skip_host_check();
+    skip_host_check(find_host_checks, FALSE);
     if ((thread = CreateThread(NULL, 0, wasd_thread, NULL, 0, NULL))) CloseHandle(thread);
 }

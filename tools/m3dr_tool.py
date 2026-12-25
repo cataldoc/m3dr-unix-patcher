@@ -80,10 +80,10 @@ ALIGNED_ENV, ALIGNED_DIR = "WINE_ALIGNED_DLL_CACHE", "C:/ProgramData/m3dr-dll-ca
 
 # Code the in-memory patches expect in Match3D.Native.dll. These mirror the
 # checks rebornmf.dll makes at runtime (rebornmf.c: match_site; wasd.c: the
-# patterns at its top, found by find_move and find_host_checks). Keep them in
-# sync when the patches change. In the patterns "??" is an address that game
-# updates move; every other byte must match. (wasd.c's GA_HELPER only feeds its
-# log, so it isn't checked here.)
+# patterns at its top, found by find_move, find_host_checks and
+# find_host_checks_calls). Keep them in sync when the patches change. In the
+# patterns "??" is an address that game updates move; every other byte must
+# match. (wasd.c's GA_HELPER only feeds its log, so it isn't checked here.)
 WASD_LAYOUTS = [  # the movement function's layouts (wasd.c: move_layouts); the first that matches is used
     {
         "builds": "up to .313",
@@ -156,6 +156,7 @@ WASD_STOP_HEAD = ("40 53 48 83 ec 40 48 8b 02 48 8b da 48 8b 08 48 85 c9 0f 84 f
                   "48 89 74 24 50 48 8b 71 20 48 89 7c 24 58 48 8b 79 28 48 8b ce e8 ?? ?? ?? ?? "
                   "84 c0 0f 84 a9 00 00 00 48 8b cf e8 ?? ?? ?? ?? 84 c0 0f 84 99 00 00 00")
 WASD_STOP_AFTER = "84 c0 0f 84 8c 00 00 00"
+WASD_FLAG_TEST = "84 c0 0f 84 ?? ?? 00 00"  # wasd.c: FLAG_TEST — the shape of the host-check calls from .343 on
 SCN_EXECUTE, SCN_READ, SCN_WRITE = 0x20000000, 0x40000000, 0x80000000
 # The start of a TV backend site: mov dword [reg+0x20], imm32 (c7, REX.B only
 # for r8..r15). tv_apis reads the rest the way rebornmf.c's match_site does.
@@ -542,8 +543,10 @@ def code_pattern(pat):
 
 def wasd_sites(pe):
     """Finds the WASD fix's code the way wasd.c does. Returns what of the
-    movement code didn't match ("" if it all did), and whether the moving and
-    the stopping host checks were found."""
+    movement code didn't match ("" if it all did), whether the moving and
+    the stopping host checks were found, and — only when no layout matched —
+    whether wasd.c's call-based host-check fallback would find its two sites
+    (None: not tried; False: the shape changed; True: both sites would patch)."""
     code = list(pe.code())
 
     def in_section(rva, size, flags):
@@ -576,6 +579,25 @@ def wasd_sites(pe):
     flag_fn = find(WASD_FLAG_FN)
     flag_fn = flag_fn[0] if len(flag_fn) == 1 else None
 
+    def host_check_calls():
+        # wasd.c: find_host_checks_calls — from .343 on both host checks are
+        # "call FLAG_FN; test al,al; je"; when no layout matches, the fallback
+        # patches them. False: the shape changed or isn't unique; True: both
+        # sites would patch.
+        if flag_fn is None:
+            return False
+        calls = find(WASD_STOP_AFTER, flag_fn)
+        head = len(WASD_STOP_HEAD.split())
+        stop = calls[0] if len(calls) == 1 and calls[0] >= head and \
+            in_section(calls[0] - head, head, SCN_EXECUTE) and matches(calls[0] - head, WASD_STOP_HEAD) else None
+        if stop is None:
+            return False
+        sites = find(WASD_FLAG_TEST, flag_fn)
+        if len(sites) != 2 or stop not in sites:
+            return False
+        move = sites[1] if sites[0] == stop else sites[0]
+        return (fits(move, 5) or fits(move + 5, 2)) and (fits(stop, 5) or fits(stop + 5, 2))
+
     def find_move_as(layout):  # wasd.c: find_move_as
         anchor, anchor_code = layout["anchor"]
         if layout.get("anchor_call") and flag_fn is None:
@@ -601,13 +623,13 @@ def wasd_sites(pe):
         if why != "movement code":
             bad = why
     else:
-        return bad, False, False
+        return bad, False, False, host_check_calls()
     moving = fits(start + layout["host"][0], layout["host"][1])
     calls = find(WASD_STOP_AFTER, flag_fn) if flag_fn is not None else []
     head = len(WASD_STOP_HEAD.split())
     stopping = len(calls) == 1 and calls[0] >= head and in_section(calls[0] - head, head, SCN_EXECUTE) and \
         matches(calls[0] - head, WASD_STOP_HEAD) and fits(calls[0], 5)
-    return "", moving, stopping
+    return "", moving, stopping, None
 
 
 def tv_store(data, i):
@@ -730,15 +752,23 @@ def runtime(args):
         result["checks"].append(["FAIL", "TV video", f"found {winrt} backend sites (expected 2): this runtime "
                                  "build changed, so TVs will stay on \"Loading video...\""])
 
-    bad, moving, stopping = wasd_sites(pe)
+    bad, moving, stopping, fallback = wasd_sites(pe)
     detail = f" ({bad})" if bad and bad != "movement code" else ""
-    result["checks"].append(["OK", "WASD keys", "found the movement code"] if not bad else
-                            ["FAIL", "WASD keys", f"the movement code changed{detail}; the stuck "
-                             "Ctrl/Alt fix and the host fix switch themselves off"])
-    for what, ok in (("WASD moving in rooms you host", moving), ("WASD stopping in rooms you host", stopping)):
-        result["checks"].append(["OK", what, "found the check to skip"] if ok else
-                                ["FAIL", what, "this runtime build changed; WASD stays off in rooms you host"])
-    result["ok"] = all(c[0] != "FAIL" for c in result["checks"])
+    if not bad:
+        result["checks"].append(["OK", "WASD keys", "found the movement code"])
+        for what, ok in (("WASD moving in rooms you host", moving), ("WASD stopping in rooms you host", stopping)):
+            result["checks"].append(["OK", what, "found the check to skip"] if ok else
+                                    ["FAIL", what, "this runtime build changed; WASD stays off in rooms you host"])
+    elif fallback:
+        # wasd.c: find_move() matched no layout, but the call-based host-check
+        # fallback still patches the two login-check calls.
+        result["checks"].append(["WARN", "WASD keys", f"the movement code changed{detail}: the stuck "
+                                 "Ctrl/Alt fix switches itself off, but the host-check fallback keeps "
+                                 "WASD working in rooms you host — fallback in use, needs a new layout"])
+    else:
+        result["checks"].append(["FAIL", "WASD keys", f"the movement code changed{detail}; the stuck "
+                                 "Ctrl/Alt fix and the host fix switch themselves off"])
+    result["ok"] = all(c[0] == "OK" for c in result["checks"])
     out_json(result)
 
 
@@ -1332,10 +1362,15 @@ def log_summary(args):
         print("OK   video seeking: Wine does it itself (the patch adds it only on Wine 8.3)")
     else:
         print("WARN video seeking not added")
-    if has("wasd: host check skipped"):
+    if has("host-check fallback in use"):
+        print("WARN WASD host-check fallback in use (no layout for this build): WASD works in rooms "
+              "you host, the Ctrl/Alt fix stays off; needs a new layout")
+    elif has("wasd: host check skipped ("):
         print("OK   WASD works in rooms you host")
     elif has("runtime build differs"):
         print("FAIL WASD fix: the runtime build changed, the fix switched itself off")
+    elif has("wasd: host check skipped in "):
+        print("WARN WASD host check was only partly applied (check rebornmf.log)")
     elif has("REBORN_WASD_HOSTFIX=0"):
         print("INFO WASD host fix turned off with REBORN_WASD_HOSTFIX=0")
     # social.c: the Reborn Social button and Browse poses (build 360+) need WebView2. Without

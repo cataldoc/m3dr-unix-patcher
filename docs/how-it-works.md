@@ -304,16 +304,23 @@ Two separate problems, both fixed in `wasd.c`:
 The DLL finds this code by its bytes when the game starts, not at fixed addresses: game updates
 have moved it and the pointers around without changing the code (builds `.298` and `.301` each
 moved the data section). The byte patterns at the top of `wasd.c` leave out only the addresses
-that move; everything else must match, so after an update that changes the code itself the DLL
-logs "runtime build differs" and does nothing. Builds `.326` and `.355` compiled the movement
-function differently (the same checks in other instructions), so `wasd.c` knows several layouts
-and uses the first that matches. In `.326` the login check is a 7-byte compare that doesn't fit
-into one 8-byte block, so the DLL turns the jump after it into one that never fires (`je` to `jo`)
+that move; everything else must match. Builds `.326` and `.355` compiled the movement function
+differently (the same checks in other instructions), so `wasd.c` knows several layouts and uses
+the first that matches. In `.326` the login check is a 7-byte compare that doesn't fit into one
+8-byte block, so the DLL turns the jump after it into one that never fires (`je` to `jo`)
 instead. In `.355` the movement function calls the same login-flag function as the stop does, and
 the same `je` to `jo` change skips the jump after that call. `.392` has `.355`'s code with a
 bigger stack frame and longer jumps (the function grew after the login check), so it has a layout
 of its own too (since patch 1.4.2).
-`m3dr-patcher check` searches with the same patterns (`WASD_*` in `tools/m3dr_tool.py`).
+When an update changes the code itself, no layout matches and the movement hooks (the Ctrl/Alt
+fix and the diagnostics) stay off. From `.343` on, though, both host checks are
+`call FLAG_FN; test al,al; je`, so a call-based fallback still finds exactly those two calls and
+skips the check in both places: WASD keeps working in rooms you host until a layout for the new
+build is added, and the DLL logs "host-check fallback in use". If even that shape changed, it
+logs "runtime build differs" and does nothing.
+`m3dr-patcher check` searches with the same patterns (`WASD_*` in `tools/m3dr_tool.py`); when the
+fallback is what keeps WASD working it reports a warning ("fallback in use, needs a new layout")
+instead of a failure.
 
 ## 6. Wine holds a private copy of every big DLL
 
