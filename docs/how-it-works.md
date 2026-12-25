@@ -312,7 +312,7 @@ into one 8-byte block, so the DLL turns the jump after it into one that never fi
 instead. In `.355` the movement function calls the same login-flag function as the stop does, and
 the same `je` to `jo` change skips the jump after that call. `.392` has `.355`'s code with a
 bigger stack frame and longer jumps (the function grew after the login check), so it has a layout
-of its own too (since patch 1.4.2, which isn't released yet).
+of its own too (since patch 1.4.2).
 `m3dr-patcher check` searches with the same patterns (`WASD_*` in `tools/m3dr_tool.py`).
 
 ## 6. Wine holds a private copy of every big DLL

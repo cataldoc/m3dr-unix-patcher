@@ -22,15 +22,12 @@ added to the Mac, and nothing changes before you click **Set up**. Later, the ap
 
 ## What's new
 
-- **Reborn Social and Browse poses open inside the game on a Mac.** The Mac setup can now install
-  Microsoft Edge WebView2 for the game: a new install asks, and later the app **Match3D Reborn
-  Setup** offers **Reborn Social inside the game (WebView2)**. It's a 295 MB download from
-  Microsoft and takes about 1.3 GB. Wine for macOS can't show Edge's page itself, so the patch
-  draws it in the game and passes your clicks, scrolling and typing on to it. A page takes a few
-  seconds to show the first time. The poses you pick in Browse poses play too.
-- **No more false warning about Browse poses downloads.** When a TV started, the check could say
-  "a Browse poses download couldn't reach match3d.top" although nothing was wrong.
-- Tested with game build 367.
+- **WASD works again after the latest game updates.** Game builds 392, 393 and 394 changed the
+  game's movement code a little, so the patch didn't recognise it and switched its WASD fix off:
+  you couldn't walk with WASD in a room you host, and Ctrl or Alt could get stuck. The patch now
+  knows the new code and recognises the older builds as before.
+- Includes everything from 1.4.1 (Reborn Social inside the game on a Mac).
+- Tested with game build 394.
 
 See the [README](https://github.com/kinragiez/m3dr-unix-patcher#readme) for details.
 
