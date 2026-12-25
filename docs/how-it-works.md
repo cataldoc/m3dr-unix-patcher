@@ -141,8 +141,14 @@ except that the DLL deletes what a cut-off TV lookup leaves in `.local` (below).
   the playlist's total length there before it answers; the media engine then sees an ordinary video
   of that length that can be seeked. A seek past what's downloaded waits for the download *(tested:
   in a 3-minute video downloading at twice its playback speed, a seek to 1:00 played 22 seconds
-  later)*. Each TV gets its own download, deleted when the TV closes, so nothing is cached. A plain
-  MP4 link is still downloaded whole first.
+  later)*. Each TV gets its own download, deleted when the TV closes, so nothing is cached.
+- **Plain videos stream straight from the server** (`httpstream.c`). Before asking the helper, the
+  DLL probes the TV URL with `Range: bytes=0-0`: when the server answers `206` with a
+  `Content-Range` and the content type isn't a playlist, the video is streamed straight from the
+  server — a 32 MB LRU cache in RAM, a background prefetch about 6 MB ahead of playback, instant
+  seeks, nothing on disk. Current builds hand plain videos this way (the launcher's local
+  `.../root.mp4` links), so they no longer get downloaded whole first. A server without Range
+  support (and `.m3u8` playlists) still goes to the helper as before. Not released yet.
 - **Live streams** (`livestream.c`; since patch 1.3.0). A live HLS stream (Twitch or YouTube
   live, which the game's runtime passes through its own proxy on `127.0.0.1`) never finishes
   downloading, so the

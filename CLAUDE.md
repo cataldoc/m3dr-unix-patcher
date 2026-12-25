@@ -60,7 +60,9 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   over the game window: the game draws the page from Edge's DevTools screencast, sends the mouse
   back, and sets the WebView2 policy `--in-process-gpu --disable-gpu ...` for the game),
   `winhttp.c` (WinHTTP connects with `ConnectEx`, past the
-  runtime's socket filter, so Browse poses can download a picked pose). `tests/` holds small
+  runtime's socket filter, so Browse poses can download a picked pose),
+  `httpstream.c` (streams a plain video straight from the server when it answers Range requests:
+  0 B on disk, instant seeks; HLS and servers without Range fall through to the helper). `tests/` holds small
   Windows programs that exercise the DLL under Wine:
   `bridgetest.c` shares video frames the way AVPro does (run it with DXVK-macOS's `d3d11.dll` in
   a test prefix to test the Mac path on Linux),
@@ -72,6 +74,9 @@ fix. [docs/macos.md](docs/macos.md) covers the Mac setup and its limits.
   looks at, e.g. a headless gnome-shell's Xwayland: its windows take clicks and keys),
   `winhttptest.c` runs `winhttp.c` behind a stand-in socket filter (it needs a local web server:
   `python3 -m http.server` and `WINHTTP_TEST_PORT`),
+  `httpstreamtest.c` runs `httpstream.c` against `rangeserver.py`, a one-file server that answers
+  Range requests, and against `python3 -m http.server`, which doesn't (the ports and the file come
+  from the environment; how to start everything is at the top of the test),
   `fakewv2.c` stands in for Microsoft's WebView2 installer, to test the patchers' `webview2`
   steps without the 295 MB download (how to use it is at its top),
   `tvscratchtest.c` runs `tvscratch.c` against a stand-in game folder (copy the program to

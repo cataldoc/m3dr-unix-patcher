@@ -335,6 +335,30 @@ static HRESULT open_file(struct op *op, const WCHAR *path, const char *live_id, 
     return hr;
 }
 
+/* Resolves a byte stream into what the game asked for: the stream itself, or a media
+   source (httpstream.c's stream already carries its content type). */
+static HRESULT open_bytestream(struct op *op, IMFByteStream *stream, const WCHAR *url_hint)
+{
+    IMFSourceResolver *resolver;
+    HRESULT hr;
+
+    if (!(op->flags & MF_RESOLUTION_MEDIASOURCE))
+    {
+        op->type = MF_OBJECT_BYTESTREAM;
+        op->object = (IUnknown *)stream;
+        IMFByteStream_AddRef(stream);
+        return S_OK;
+    }
+    if (SUCCEEDED(hr = MFCreateSourceResolver(&resolver)))
+    {
+        hr = IMFSourceResolver_CreateObjectFromByteStream(resolver, stream, url_hint,
+                MF_RESOLUTION_MEDIASOURCE | MF_RESOLUTION_CONTENT_DOES_NOT_HAVE_TO_MATCH_EXTENSION_OR_MIME_TYPE,
+                op->props, &op->type, &op->object);
+        IMFSourceResolver_Release(resolver);
+    }
+    return hr;
+}
+
 static DWORD WINAPI op_thread(void *arg)
 {
     struct op *op = arg;
@@ -347,11 +371,27 @@ static DWORD WINAPI op_thread(void *arg)
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     redact(op->url, shown, sizeof(shown));
     log_msg("open %s", shown);
+    /* A plain video the server answers Range requests for is streamed straight from
+       it (httpstream.c): no download, nothing on disk, instant seeks. HLS and servers
+       without Range fall through to the helper below, untouched. */
+    IMFByteStream *http_bs = NULL;
+    if (RebornTryOpenHttpRangeStream(op->url, &http_bs, NULL, 0) == S_OK)
+    {
+        hr = open_bytestream(op, http_bs, L"stream.mp4");
+        IMFByteStream_Release(http_bs);
+        if (SUCCEEDED(hr))
+        {
+            log_msg("ready %s (hr %08lx, %lu ms)", shown, hr, GetTickCount() - start);
+            goto done;
+        }
+        log_msg("httpstream: resolver failed (hr %08lx), asking the helper", hr);
+    }
     hr = prepare(op->url, path, ARRAYSIZE(path), live_id, sizeof(live_id), &video);
     if (SUCCEEDED(hr)) hr = open_file(op, path, live_id, video);
     log_msg("%s %s (hr %08lx, %lu ms%s)", SUCCEEDED(hr) ? "ready" : "failed", shown, hr, GetTickCount() - start,
             !*live_id ? "" : video ? ", playing while it downloads" : ", live stream");
 
+done:
     IMFAsyncResult_SetStatus(op->result, hr);
     MFInvokeCallback(op->result);
     IMFAsyncResult_Release(op->result);

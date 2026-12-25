@@ -1315,6 +1315,17 @@ def log_summary(args):
         print("OK   TV video: runtime already uses MediaFoundation")
     else:
         print("WARN TV video: the backend switch didn't run (was the game window opened?)")
+    # httpstream.c: a plain video the server answers Range requests for is streamed
+    # straight from it; everything else is left to the helper. A session can hold
+    # both: every probe logs "direct HTTP Range stream", and the videos whose
+    # resolve then failed log "resolver failed" — so count, and report what
+    # really happened instead of letting one failure hide the successes.
+    probes = text.count("httpstream: direct HTTP Range stream")
+    fails = text.count("httpstream: resolver failed")
+    if probes - fails > 0:
+        print("OK   video: streamed straight from the server (0 B on disk, instant seeks)")
+    if fails:
+        print("INFO video: the helper took over after a failed resolve")
     if not has("d3d bridge: installed"):
         print("WARN video picture bridge not installed")
     elif has("no keyed mutex here"):
