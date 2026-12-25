@@ -125,6 +125,22 @@ WASD_LAYOUTS = [  # the movement function's layouts (wasd.c: move_layouts); the 
         "slot_loads": [0x09a, 0x357, 0x242, 0x2a0, 0x2da],
         "host": (0x1a4, 2),
     },
+    {
+        "builds": ".392",  # .355's code with a bigger stack frame and longer jumps
+        "anchor": (0x19d, "84 c0 0f 84 8d 06 00 00"),
+        "anchor_call": True,
+        "len": 0x870,
+        "code": [
+            (0x000, "40 55 48 8d ac 24 70 fe ff ff 48 81 ec 90 02 00 00"),
+            (0x08e, "4c 8d 3d ?? ?? ?? ?? 42 8b 4c 3b 08 ff 15"),
+            (0x10f, "48 8b 05 ?? ?? ?? ?? 33 d2 b9 32 01 00 00 ff d0 84 c0 0f 85 2a 07 00 00 "
+                    "48 8b 05 ?? ?? ?? ?? 33 d2 b9 31 01 00 00 ff d0"),
+            (0x16f, "e8 ?? ?? ?? ?? 84 c0 0f 85 d5 06 00 00 4c 89 a4 24 88 02 00 00 4c 89 ac 24 80 02 00 00 "
+                    "e8 ?? ?? ?? ?? 48 8b f8 48 85 c0 0f 84 9a 06 00 00"),
+        ],
+        "slot_loads": [0x09a, 0x357, 0x242, 0x2a0, 0x2da],
+        "host": (0x1a4, 2),
+    },
 ]
 WASD_SLOTS = [  # (offset from Input.GetKey's pointer, name); read by "call [rip+x]" or "mov rax/r8,[rip+x]"
     (0x00, "Input.GetKey"),

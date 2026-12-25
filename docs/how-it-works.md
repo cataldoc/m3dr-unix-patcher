@@ -306,11 +306,13 @@ have moved it and the pointers around without changing the code (builds `.298` a
 moved the data section). The byte patterns at the top of `wasd.c` leave out only the addresses
 that move; everything else must match, so after an update that changes the code itself the DLL
 logs "runtime build differs" and does nothing. Builds `.326` and `.355` compiled the movement
-function differently (the same checks in other instructions), so `wasd.c` knows three layouts and
-uses the first that matches. In `.326` the login check is a 7-byte compare that doesn't fit into
-one 8-byte block, so the DLL turns the jump after it into one that never fires (`je` to `jo`)
+function differently (the same checks in other instructions), so `wasd.c` knows several layouts
+and uses the first that matches. In `.326` the login check is a 7-byte compare that doesn't fit
+into one 8-byte block, so the DLL turns the jump after it into one that never fires (`je` to `jo`)
 instead. In `.355` the movement function calls the same login-flag function as the stop does, and
-the same `je` to `jo` change skips the jump after that call.
+the same `je` to `jo` change skips the jump after that call. `.392` has `.355`'s code with a
+bigger stack frame and longer jumps (the function grew after the login check), so it has a layout
+of its own too (since patch 1.4.2, which isn't released yet).
 `m3dr-patcher check` searches with the same patterns (`WASD_*` in `tools/m3dr_tool.py`).
 
 ## 6. Wine holds a private copy of every big DLL

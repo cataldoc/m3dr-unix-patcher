@@ -2,7 +2,8 @@
  * Reborn's WASD movement under Wine: diagnostics and a fix for stuck keys.
  *
  * Match3D.Native.dll moves the avatar in one function (+0x76640 in game
- * build reborn-2026.12.11.301, +0x20af20 in .326, +0x21ca10 in .355) that
+ * build reborn-2026.12.11.301, +0x20af20 in .326, +0x21ca10 in .355,
+ * +0x22ceb0 in .392) that
  * runs every frame while the WASD setting is on. It reads the four movement
  * keys with Unity's Input.GetKey and gives up when:
  *  - Ctrl or Alt (left or right) is held, by Unity's account;
@@ -38,9 +39,12 @@
  * movement function differently (same checks, other instructions; .355 calls
  * FLAG_FN for the login check and checks the free-fly camera first, in a
  * function of its own), so each has a layout of its own; the first one that
- * matches is used. If the code changes again, nothing matches and this does
- * nothing. tools/m3dr_tool.py (WASD_*) runs the same search for
- * "m3dr-patcher check": keep the patterns the same in both.
+ * matches is used. .392 has .355's code with a bigger stack frame and longer
+ * jumps (the function grew by 0x3f bytes after the login check), which are
+ * part of the patterns, so it has a layout too. If the code changes again,
+ * nothing matches and this does nothing. tools/m3dr_tool.py (WASD_*) runs
+ * the same search for "m3dr-patcher check": keep the patterns the same in
+ * both.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -128,6 +132,23 @@ static const struct move_layout
         { 0x09a, 0x357, 0x242, 0x2a0, 0x2da },
         0,
         0x1a4, "\x0f\x80", 2,  /* the je after the call becomes jo: "test al,al" never overflows */
+        306, FREEFLY_FIRST,
+    },
+    {
+        ".392", 0x19d,
+        "84 c0 0f 84 8d 06 00 00", TRUE,                                /* call FLAG_FN; test al,al; je <leave> */
+        0x870,
+        {
+            { 0x000, "40 55 48 8d ac 24 70 fe ff ff 48 81 ec 90 02 00 00" },  /* push rbp; lea rbp,[rsp-0x190]; sub rsp,0x290 */
+            { 0x08e, "4c 8d 3d ?? ?? ?? ?? 42 8b 4c 3b 08 ff 15" },           /* lea r15,[keys]; mov ecx,[rbx+r15+8]; call [Input.GetKey] */
+            { 0x10f, "48 8b 05 ?? ?? ?? ?? 33 d2 b9 32 01 00 00 ff d0 84 c0 0f 85 2a 07 00 00 "
+                     "48 8b 05 ?? ?? ?? ?? 33 d2 b9 31 01 00 00 ff d0" },      /* GetKey(LeftControl), GetKey(RightControl) */
+            { 0x16f, "e8 ?? ?? ?? ?? 84 c0 0f 85 d5 06 00 00 4c 89 a4 24 88 02 00 00 4c 89 ac 24 80 02 00 00 "
+                     "e8 ?? ?? ?? ?? 48 8b f8 48 85 c0 0f 84 9a 06 00 00" },  /* free-fly check; the avatar; then the anchor */
+        },
+        { 0x09a, 0x357, 0x242, 0x2a0, 0x2da },
+        0,
+        0x1a4, "\x0f\x80", 2,  /* as in .355 */
         306, FREEFLY_FIRST,
     },
 };
