@@ -35,7 +35,9 @@ login-screen video.
                             for ffmpeg (TwitchFeed).
 
 Files live in ~/.cache/match3d-reborn-tv/ and are deleted after a day, or
-sooner when the cache passes 4 GB. The helper exits after 3 idle hours.
+sooner when the cache passes 4 GB. On Linux the helper exits when the game
+closes, so Steam does not keep the session "running"; where there is no
+/proc (macOS), or if the game is never seen, it exits after 3 idle hours.
 """
 import calendar
 import hashlib
@@ -44,6 +46,7 @@ import os
 import re
 import secrets
 import select
+import signal
 import socketserver
 import ssl
 import struct
@@ -138,6 +141,20 @@ def cleanup():
     with rec_lock:
         recording = {os.path.basename(j.path) for j in recordings.values()}
     for name in os.listdir(CACHE):
+        if name.endswith(".mp4.part"):
+            # A download's temporary file; one whose job is gone is left over
+            # from a helper that was killed mid-download. The check and the
+            # unlink run under the jobs lock, so a job started in the meantime
+            # keeps its file.
+            with jobs_lock:
+                active = any(name == hashlib.sha256(url.encode()).hexdigest()[:32] + ".mp4.part"
+                             for url, j in jobs.items() if not j.done.is_set())
+                if not active:
+                    try:
+                        os.unlink(os.path.join(CACHE, name))
+                    except FileNotFoundError:
+                        pass
+            continue
         if not name.endswith(".mp4"):
             continue
         p = os.path.join(CACHE, name)
@@ -425,10 +442,21 @@ class Recording:
                # A fragment per keyframe, written as it completes, so the
                # file can be played while it grows.
                "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", self.path]
+        self.proc = None
         with rec_lock:
             recordings[self.id] = self
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=self.errors)
+        try:
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=self.errors)
+        except OSError:
+            # No recorder started: don't leave a half-built recording behind
+            # (it would block the idle exit and trip stop()). stopped also
+            # tells any thread started above (restart_after_ad) to wind down.
+            self.stopped = True
+            with rec_lock:
+                recordings.pop(self.id, None)
+            self.errors.close()
+            raise
         if seconds is None:
             log("live %s: recording %s%s" % (self.id, redact(url), " without Twitch's ads" if self.feed else ""))
         else:
@@ -500,7 +528,7 @@ class Recording:
                 return
             self.stopped = True
             recordings.pop(self.id, None)
-        if self.proc.poll() is None:
+        if self.proc is not None and self.proc.poll() is None:
             # The file gets deleted, so ffmpeg needn't finish it (and a stalled
             # stream can keep it from reacting to a polite stop for seconds).
             self.proc.kill()
@@ -714,6 +742,32 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
+GAME_EXES = ("match3d reborn.exe", "3dxchat.exe")
+
+
+def game_running():
+    """True if the game is running: the launcher (Match3D Reborn.exe) or the
+    Unity client that loads rebornmf.dll (3DXChat.exe), matched by program
+    name rather than whole arguments (Steam's launcher processes carry the exe
+    path as an argument). False when neither runs; None when /proc cannot be
+    read, so the caller keeps its current state instead of guessing."""
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        return None
+    for pid in pids:
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                argv0 = f.read().split(b"\0", 1)[0].decode("utf-8", "replace")
+        except OSError:
+            continue
+        if re.split(r"[\\/]", argv0)[-1].lower() in GAME_EXES:
+            return True
+    return False
+
+
 def main():
     try:
         srv = Server(("127.0.0.1", PORT), Handler)
@@ -727,15 +781,43 @@ def main():
         os.setsid()
     except OSError:
         pass
+    # The group signal below is only safe when the group is ours: after
+    # setsid() it is, and so is it when we were already the group leader.
+    own_group = os.getpgid(0) == os.getpid()
     log("started on port %d" % PORT)
     cleanup()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    # The watchdog reads /proc, which Linux has and macOS doesn't: where there
+    # is no /proc the idle exit stays the helper's only way out, as before.
+    watchdog = os.path.isdir("/proc")
+    game_seen = False
     while True:
-        time.sleep(60)
+        if watchdog:
+            running = game_running()  # None: /proc unreadable, state unchanged
+            if running and not game_seen:
+                log("game seen, will exit when it closes")
+            if running:
+                game_seen = True
+            elif running is False and game_seen:
+                # Exit with the game, so Steam does not see it as still
+                # running: the recordings stop first (deleting their files
+                # and killing their ffmpeg), then the process group takes any
+                # ffmpeg still downloading. SIGTERM is ignored here so this
+                # process survives the group signal and exits with 0.
+                log("game closed, exiting")
+                with rec_lock:
+                    stopped = list(recordings.values())
+                for rec in stopped:
+                    rec.stop("game closed")
+                if own_group:
+                    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                    os.killpg(os.getpgid(0), signal.SIGTERM)
+                return 0
         busy = any(not j.done.is_set() for j in list(jobs.values())) or recordings
         if not busy and time.time() - last_activity > IDLE_EXIT_S:
             log("idle, exiting")
             return 0
+        time.sleep(10 if watchdog else 60)
 
 
 if __name__ == "__main__":
